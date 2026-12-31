@@ -24,8 +24,7 @@ export default function registerChoirProcessor(config) {
 	const CHUNK = 32
 	/** Samples per step of lips, tongue and velum while they move. */
 	const SLICE = 4
-	// Singers run near 44.1 or 48 kHz whatever the context's rate, as the cost of a tract grows with
-	// the square of its rate; the choir's stereo sum is brought back up at the end.
+	// Preserve the same tract resolution in live and offline contexts.
 	const up = sampleRate >= 176000 ? 4 : sampleRate >= 88000 ? 2 : 1
 	const rate = sampleRate / up
 	const RHO = 0.00114
@@ -163,6 +162,7 @@ export default function registerChoirProcessor(config) {
 			profile,
 			gesture: config.gestures?.[4 * type + (index % 4)],
 			leader: index % 4 === 0,
+			bit: 1 << index,
 			length: (0.45 * voice.length + 0.55 * profile.length) * (1 + 0.016 * normal()),
 			bend,
 			tuning: normal(),
@@ -179,50 +179,20 @@ export default function registerChoirProcessor(config) {
 		Array.from({ length: PEOPLE }, (_, index) => person(type, index))
 	)
 
-	class Singer {
-		constructor(air, index) {
-			this.at = air.singers.value + index * 4096
-			const { buffer } = air.memory
-			this.waves = new Float32Array(buffer, this.at, air.scalars.value / 4)
-			this.joints = this.waves.subarray(4 * PAIRS, 6 * PAIRS)
-			this.losses = this.waves.subarray(6 * PAIRS, 7 * PAIRS)
-			this.v = new Float64Array(buffer, this.at + air.scalars.value, 64)
-			this.v[43] = ((random() * 2147483647) | 1) >>> 0
-			this.area = new Float64Array(SECTIONS + 2)
-			this.shape = new Float64Array((VOWELS + 1) * SECTIONS)
-			this.open = new Float64Array(SECTIONS)
-			this.lip = [0, 0, 0]
-			this.slow = new Drift(1.1)
-			this.flutter = new Drift(0.05)
-			this.vibratoDrift = new Drift(0.7)
-			this.rateDrift = new Drift(0.5)
-			this.press = new Drift(0.3)
-			this.mouth = new Drift(0.45)
-			this.stage = [
-				{ level: 0, line: 0 },
-				{ level: 0, line: 0 }
-			]
-			this.bands = new Float64Array(3)
-			this.active = false
-			this.speaking = true
-			this.fade = 1
-		}
-		/** Prepares a person's body: their tract at each vowel, cut into pieces of the waveguide. */
-		embody(who) {
-			if (this.who === who) {
-				this.silence()
-				return
-			}
-			this.who = who
+	// Build immutable anatomy and room paths once, before audio starts.
+	for (const section of people) {
+		for (const who of section) {
 			const { voice, bend } = who
+			who.stage = [{}, {}]
+			who.shape = new Float64Array((VOWELS + 1) * SECTIONS)
 			const pieces = who.length / PIECE
 			const n = clamp(2 * Math.floor((pieces - 0.5) / 2), 8, SECTIONS)
-			this.n = n
+			who.n = n
 			// What is left of the length is a fraction of a sample, held back on the way from the lips.
 			const extra = clamp(pieces - n, 0.5, 2.5)
 			const whole = extra >= 1.5 ? 1 : 0
 			const part = extra - whole
-			const { v } = this
+			const v = (who.geometry = new Float64Array(30))
 			v[SCALAR.extra] = (1 - part) / (1 + part)
 			v[SCALAR.whole] = whole
 			v[SCALAR.pairs] = n / 2
@@ -245,13 +215,13 @@ export default function registerChoirProcessor(config) {
 						delta += modes[k] * Math.cos(Math.PI * (k + 1) * at)
 					}
 					warp *= Math.exp(clamp(0.00055 * delta, -0.28, 0.28))
-					this.shape[vowel * SECTIONS + i] =
+					who.shape[vowel * SECTIONS + i] =
 						(from[j] + (x - j) * (from[j + 1] - from[j])) * warp
 				}
 			}
-			this.velumAt = 2 * Math.round((nose.velum * pieces) / 2)
-			this.tongueAt = Math.round(0.87 * pieces)
-			v[SCALAR.velum] = this.velumAt / 2
+			who.velumAt = 2 * Math.round((nose.velum * pieces) / 2)
+			who.tongueAt = Math.round(0.87 * pieces)
+			v[SCALAR.velum] = who.velumAt / 2
 			const [x, y] = who.metres
 			for (const [side, ear] of [-0.09, 0.09].entries()) {
 				const far = Math.hypot(x - ear, y)
@@ -259,15 +229,59 @@ export default function registerChoirProcessor(config) {
 				// Image sources across the side walls and the wall behind the choir.
 				const wall = Math.hypot(ear - (ear < 0 ? -11 : 11) + x, y)
 				const rear = Math.hypot(ear - x, 15 - y)
-				this.stage[side].echoes = [wall, rear].map((distance) => ({
+				who.stage[side].echoes = [wall, rear].map((distance) => ({
 					line: Math.min(2048 - CHUNK, Math.round(((distance - 2) / 350) * rate)),
 					level: (0.5 * far) / distance
 				}))
-				this.stage[side].line = Math.round(((far - 2) / 350) * rate)
+				who.stage[side].line = Math.round(((far - 2) / 350) * rate)
 				// The head shades the far ear; distance weakens the direct sound.
-				this.stage[side].level =
+				who.stage[side].level =
 					(3.6 / far) * (1 + (side ? 1 : -1) * 0.42 * Math.sin(angle * 1.4))
 			}
+		}
+	}
+
+	class Singer {
+		constructor(air, index) {
+			this.at = air.singers.value + index * 4096
+			const { buffer } = air.memory
+			this.waves = new Float32Array(buffer, this.at, air.scalars.value / 4)
+			this.joints = this.waves.subarray(4 * PAIRS, 6 * PAIRS)
+			this.losses = this.waves.subarray(6 * PAIRS, 7 * PAIRS)
+			this.v = new Float64Array(buffer, this.at + air.scalars.value, 64)
+			this.v[43] = ((random() * 2147483647) | 1) >>> 0
+			this.area = new Float64Array(SECTIONS + 2)
+			this.open = new Float64Array(SECTIONS)
+			this.lip = [0, 0, 0]
+			this.slow = new Drift(1.1)
+			this.flutter = new Drift(0.05)
+			this.vibratoDrift = new Drift(0.7)
+			this.rateDrift = new Drift(0.5)
+			this.press = new Drift(0.3)
+			this.mouth = new Drift(0.45)
+			this.bands = new Float64Array(3)
+			this.active = false
+			this.speaking = true
+			this.fade = 1
+		}
+		/** Prepares a person's body: their tract at each vowel, cut into pieces of the waveguide. */
+		embody(who) {
+			if (this.who === who) {
+				this.silence()
+				return
+			}
+			this.who = who
+			const { geometry, n, shape, stage, velumAt, tongueAt } = who
+			this.n = n
+			this.shape = shape
+			this.stage = stage
+			this.velumAt = velumAt
+			this.tongueAt = tongueAt
+			this.v[SCALAR.extra] = geometry[SCALAR.extra]
+			this.v[SCALAR.whole] = geometry[SCALAR.whole]
+			this.v[SCALAR.pairs] = geometry[SCALAR.pairs]
+			this.v[SCALAR.trachea] = geometry[SCALAR.trachea]
+			this.v[SCALAR.velum] = geometry[SCALAR.velum]
 			this.silence()
 		}
 		silence() {
@@ -315,7 +329,8 @@ export default function registerChoirProcessor(config) {
 			if (this.eqAge < 0.012) return
 			const step = decay(0.04, this.eqAge)
 			this.eqAge = 0
-			this.wasHybrid = mode === "Hybrid" || this.v[57] !== 1 || this.v[58] !== 1 || this.v[59] !== 1
+			this.wasHybrid =
+				mode === "Hybrid" || this.v[57] !== 1 || this.v[58] !== 1 || this.v[59] !== 1
 			const w = config.weights
 			const gains = this.bands
 			gains.fill(0)
@@ -992,24 +1007,21 @@ export default function registerChoirProcessor(config) {
 				// Keep a standing roster. The same person returns to a line
 				// after silence rather than rotating through all sixteen voices.
 				const roster = people[type]
-				const who =
-					roster.find(
-						(person) =>
-							!this.singers.some(
-								(other) =>
-									(other.active &&
-										other.held &&
-										!other.kill &&
-										other.who === person) ||
-									other.next?.[0] === person
-							)
-					) ?? roster[i % PEOPLE]
-				const entry = [who, note, late(who), s]
+				let occupied = 0
+				for (const other of this.singers) {
+					if (other.active && other.held && !other.kill && other.who.type === type) {
+						occupied |= other.who.bit
+					}
+					if (other.next && other.next[0].type === type) occupied |= other.next[0].bit
+				}
+				const available = ~occupied & ((1 << PEOPLE) - 1)
+				const who = roster[available ? 31 - Math.clz32(available & -available) : i % PEOPLE]
+				const delay = late(who)
 				if (singer.active) {
-					singer.next = entry
+					singer.next = [who, note, delay, s]
 					singer.kill = true
 				} else {
-					singer.start(...entry)
+					singer.start(who, note, delay, s)
 				}
 			}
 		}
@@ -1017,6 +1029,10 @@ export default function registerChoirProcessor(config) {
 		vacancy(note, fair) {
 			let best
 			let least = Infinity
+			// Stealing costs are only needed after all seats are occupied.
+			for (const singer of this.singers) {
+				if (!singer.active) return singer
+			}
 			const crowd = new Map()
 			for (const { active, held, next, note: n } of this.singers) {
 				if (active && held && !next) {
@@ -1024,9 +1040,6 @@ export default function registerChoirProcessor(config) {
 				}
 			}
 			for (const singer of this.singers) {
-				if (!singer.active) {
-					return singer
-				}
 				if (singer.next || singer.note === note) {
 					continue
 				}

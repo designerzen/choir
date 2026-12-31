@@ -1,3 +1,4 @@
+import { registerSink, renderWorker } from "./live.js"
 import {
 	CHOIR_DEFAULTS,
 	choirProcessorConfig,
@@ -22,7 +23,8 @@ export function loadChoirWorklet(
 		return existing
 	}
 	const config = JSON.stringify(choirProcessorConfig(processorName))
-	const code = `(${registerChoirProcessor.toString()})(${config})`
+	const code = `(${registerChoirProcessor.toString()})(${config});
+		(${registerSink.toString()})(${JSON.stringify(processorName + "-sink")})`
 	const blobUrl = URL.createObjectURL(new Blob([code], { type: "application/javascript" }))
 	const promise = Promise.resolve()
 		.then(() => context.audioWorklet.addModule(blobUrl))
@@ -48,6 +50,19 @@ export class ChoirEngine extends EventTarget {
 	readonly output: GainNode
 	private settings: ChoirSettings
 	private node?: AudioWorkletNode
+	private worker?: Worker
+	private abortStartup?: () => void
+	private voices = 0
+	private underruns = 0
+
+	/** Live queue diagnostics. Offline contexts and the direct fallback have no queue. */
+	get performance() {
+		return {
+			buffered: Boolean(this.worker && this.node),
+			voices: this.voices,
+			underruns: this.underruns
+		}
+	}
 	private loading?: Promise<void>
 	private pending: Record<string, unknown>[] = []
 	private destroyed = false
@@ -89,6 +104,8 @@ export class ChoirEngine extends EventTarget {
 		}
 		return (this.loading ??= this.load()
 			.catch((error) => {
+				this.worker?.terminate()
+				this.worker = undefined
 				this.pending = []
 				throw error
 			})
@@ -102,14 +119,86 @@ export class ChoirEngine extends EventTarget {
 		if (this.destroyed) {
 			return
 		}
+		// Keep offline rendering synchronous. Real-time contexts can prepare
+		// audio ahead of the hardware deadline on a dedicated thread.
+		const link =
+			this.context instanceof AudioContext && typeof Worker !== "undefined"
+				? await this.startWorker(air)
+				: undefined
+		if (this.destroyed) {
+			link?.close()
+			return
+		}
 		const events = this.pending.splice(0)
-		this.node = new AudioWorkletNode(this.context, CHOIR_PROCESSOR_NAME, {
-			numberOfInputs: 0,
-			numberOfOutputs: 1,
-			outputChannelCount: [2],
-			processorOptions: { air, settings: toProcessorSettings(this.settings), events }
-		})
+		const settings = toProcessorSettings(this.settings)
+		this.node = new AudioWorkletNode(
+			this.context,
+			CHOIR_PROCESSOR_NAME + (link ? "-sink" : ""),
+			{
+				numberOfInputs: 0,
+				numberOfOutputs: 1,
+				outputChannelCount: [2],
+				processorOptions: link ? {} : { air, settings, events }
+			}
+		)
+		if (link) {
+			this.node.port.onmessage = ({ data }) => {
+				this.underruns = data.missed
+			}
+			this.node.port.postMessage({ type: "connect", link }, [link])
+			this.node.port.postMessage({ type: "settings", value: settings })
+			for (const event of events) this.node.port.postMessage(event)
+		}
 		this.node.connect(this.output)
+	}
+
+	private async startWorker(air: WebAssembly.Module): Promise<MessagePort | undefined> {
+		const config = JSON.stringify(choirProcessorConfig(CHOIR_PROCESSOR_NAME))
+		const code = `(${renderWorker.toString()})(${registerChoirProcessor.toString()},${config})`
+		const url = URL.createObjectURL(new Blob([code], { type: "application/javascript" }))
+		const channel = new MessageChannel()
+		try {
+			const worker = (this.worker = new Worker(url))
+			await new Promise<void>((resolve, reject) => {
+				const timer = setTimeout(
+					() => reject(new Error("Choir worker startup timed out")),
+					5000
+				)
+				this.abortStartup = () => {
+					clearTimeout(timer)
+					reject(new Error("Choir destroyed"))
+				}
+				worker.onmessage = ({ data }) => {
+					if (data === "ready") {
+						clearTimeout(timer)
+						resolve()
+					} else this.voices = data.voices
+				}
+				worker.onerror = (event) => {
+					clearTimeout(timer)
+					reject(event)
+				}
+				worker.postMessage(
+					{
+						air,
+						rate: this.context.sampleRate,
+						link: channel.port2,
+						settings: toProcessorSettings(this.settings)
+					},
+					[channel.port2]
+				)
+			})
+			return channel.port1
+		} catch {
+			// Restrictive CSPs can permit AudioWorklet but reject blob workers.
+			this.worker?.terminate()
+			this.worker = undefined
+			channel.port1.close()
+			return undefined
+		} finally {
+			this.abortStartup = undefined
+			URL.revokeObjectURL(url)
+		}
 	}
 
 	private post(event: Record<string, unknown>): Promise<void> | void {
@@ -235,6 +324,10 @@ export class ChoirEngine extends EventTarget {
 			return
 		}
 		this.destroyed = true
+		this.abortStartup?.()
+		this.voices = 0
+		this.worker?.terminate()
+		this.worker = undefined
 		this.pending = []
 		this.node?.port.postMessage({ type: "destroy" })
 		this.node?.disconnect()

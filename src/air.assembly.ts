@@ -343,10 +343,27 @@ export const stage: i32 = 135168
 const RING: i32 = 2048
 export function place(p: usize, ear: i32, at: i32, gain: f32, slope: f32, n: i32): void {
 	const ring: usize = stage + ear * RING * 4
-	for (let i = 0; i < n; i++) {
-		const k = ring + (((at + i) & (RING - 1)) << 2)
-		store<f32>(k, load<f32>(k) + load<f32>(p + OUT + (i << 2)) * gain)
-		gain += slope
+	// Mix four samples at once. A reflected path can wrap anywhere,
+	// so split at the ring boundary before doing unaligned vector IO.
+	let i = 0
+	while (i < n) {
+		const start = (at + i) & (RING - 1)
+		const end = i + min<i32>(n - i, RING - start)
+		let k = ring + (start << 2)
+		let ramp = f32x4.add(f32x4.splat(gain), f32x4.mul(f32x4.splat(slope), f32x4(0, 1, 2, 3)))
+		const step = f32x4.splat(4 * slope)
+		for (; i + 4 <= end; i += 4) {
+			const samples = v128.load(p + OUT + (i << 2))
+			v128.store(k, f32x4.add(v128.load(k), f32x4.mul(samples, ramp)))
+			ramp = f32x4.add(ramp, step)
+			k += 16
+		}
+		gain = f32x4.extract_lane(ramp, 0)
+		for (; i < end; i++) {
+			store<f32>(k, load<f32>(k) + load<f32>(p + OUT + (i << 2)) * gain)
+			gain += slope
+			k += 4
+		}
 	}
 }
 

@@ -361,3 +361,59 @@ function startScope(): void {
 	}
 	draw()
 }
+
+const capacity = document.querySelector<HTMLButtonElement>("#capacity")!
+const report = document.getElementById("capacity-result")!
+capacity.addEventListener("click", async () => {
+	capacity.disabled = true
+	report.textContent = "Preparing the live choir…"
+	let choir: ChoirEngine | undefined
+	try {
+		const { context: ctx, engine: lab, analyser: meter } = await ensureLabEngine()
+		lab.allNotesOff()
+		choir = new ChoirEngine(ctx, meter, { singers: 12, volume: 16, mode: "Hybrid" })
+		await choir.initialize()
+		if (!choir.performance.buffered) {
+			report.textContent = "Worker unavailable. This browser is using direct audio rendering."
+			return
+		}
+		const start = ctx.currentTime + 0.15
+		const chords = [
+			[48, 55, 64, 72],
+			[50, 57, 65, 74],
+			[48, 55, 64, 72],
+			[47, 54, 62, 71]
+		]
+		for (const [i, chord] of chords.entries()) {
+			for (const key of chord) {
+				choir.noteOn(key, 84, 0, start + i * 2)
+				choir.noteOff(key, 0, start + i * 2 + 2)
+			}
+		}
+		let max = 0
+		const wave = new Float32Array(meter.fftSize)
+		let level = 0
+		while (ctx.currentTime < start + 8) {
+			await sleep(100)
+			if (ctx.state !== "running") throw Error("Audio context interrupted")
+			meter.getFloatTimeDomainData(wave)
+			level = Math.max(level, rms(wave))
+			max = Math.max(max, choir.performance.voices)
+			report.textContent = peakReport(max, choir)
+		}
+		report.textContent =
+			(max === 48 && level > 0.001 && !choir.performance.underruns
+				? "Passed. "
+				: "Check playback. ") + peakReport(max, choir)
+		await sleep(350)
+	} catch (e) {
+		report.textContent = String(e)
+	} finally {
+		choir?.destroy()
+		capacity.disabled = false
+	}
+})
+
+function peakReport(max: number, choir: ChoirEngine) {
+	return `Peak of ${max} singers at ${choir.context.sampleRate} Hz. Buffer underruns: ${choir.performance.underruns}.`
+}
