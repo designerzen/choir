@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<meta name="color-scheme" content="dark" />
+		<title>Choir — Procedural Physical-Model Choir Synthesizer</title>
+		<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23181b23'/><text x='16' y='23' font-size='20' text-anchor='middle' fill='%23f0b865'>♪</text></svg>" />
+		<link rel="stylesheet" href="./style.css" />
+	</head>
+	<body>
+		<div class="shell">
+			<header class="top-bar">
+				<div>
+					<h1><span>Choir</span> Physical-Model Synthesizer</h1>
+					<p>
+						Up to 48 simulated singers with lungs, trachea, vocal folds, vocal tract,
+						nasal cavity and stereo hall (AudioWorklet + SIMD WebAssembly)
+					</p>
+				</div>
+				<nav aria-label="Pages">
+					<a href="./index.html" aria-current="page">Choir Studio</a>
+					<a href="./test.html">Voice Lab &amp; DSP Test</a>
+					<button type="button" class="action-btn" id="midi-btn">Connect MIDI</button>
+					<span class="midi-status" id="midi-status"></span>
+				</nav>
+			</header>
+
+			<main>
+				<div class="panel">
+					<div class="toolbar">
+						<button type="button" class="action-btn primary" id="cadence-btn">
+							Sing F Major Cadence
+						</button>
+						<button type="button" class="action-btn" id="minor-btn">
+							Sing A Minor Chorale
+						</button>
+						<button type="button" class="action-btn" id="hold-chord-btn">
+							Toggle Hold Chord
+						</button>
+						<button type="button" class="action-btn danger" id="panic-btn">
+							Stop / Panic
+						</button>
+					</div>
+
+					<div class="scope-panel">
+						<canvas id="scope" width="1160" height="150"></canvas>
+					</div>
+
+					<div class="toolbar">
+						<strong style="font-size: 12px; color: var(--muted)">Style:</strong>
+						<div class="pill-group" id="style-pills"></div>
+					</div>
+					<div class="toolbar">
+						<strong style="font-size: 12px; color: var(--muted)">Ensemble:</strong>
+						<div class="pill-group" id="ensemble-pills"></div>
+					</div>
+					<div class="toolbar">
+						<strong style="font-size: 12px; color: var(--muted)">Vowel:</strong>
+						<div class="pill-group" id="vowel-pills"></div>
+						<strong style="font-size: 12px; color: var(--muted); margin-left: 12px">
+							Onset:
+						</strong>
+						<div class="pill-group" id="onset-pills"></div>
+					</div>
+
+					<div class="keyboard-wrap">
+						<div class="keyboard" id="keyboard" role="group" aria-label="Playable keyboard"></div>
+					</div>
+					<p class="hint">
+						Click/drag keys, use computer keys <code>Z–M</code> / <code>Q–U</code>, or
+						connect a MIDI controller (CC1 vibrato, CC2/CC11 breath, CC64 sustain).
+					</p>
+				</div>
+
+				<h2 class="section-title">Acoustic Controls</h2>
+				<div class="controls-grid" id="controls-grid"></div>
+
+				<h2 class="section-title">Architecture &amp; Sources</h2>
+				<div class="info-grid">
+					<article class="card">
+						<h3>Standalone Usage</h3>
+						<pre><code>import { ChoirEngine, CHOIR_STYLES } from "choir"
+
+const ctx = new AudioContext()
+const choir = new ChoirEngine(ctx, ctx.destination)
+await choir.initialize()
+choir.configure({ ...CHOIR_STYLES.Cathedral, vowel: 50 })
+await choir.singCadence()</code></pre>
+					</article>
+					<article class="card">
+						<h3>Physical Model</h3>
+						<ul>
+							<li>
+								<strong>Zero samples:</strong> every singer simulates lungs, 20 cm
+								trachea, chest/head vocal folds (Titze 1984/2008), 44-section vocal
+								tract (Story 2008/2013), and 26.5 cm&sup3; MRI nasal tract (Dang et
+								al. 1994).
+							</li>
+							<li>
+								<strong>Real-voice calibration:</strong> tract diameters fitted to
+								<strong>VocalSet</strong> (Wilkins et al., ISMIR 2018, CC BY 4.0)
+								across Soprano, Alto, Tenor, and Bass sections.
+							</li>
+							<li>
+								<strong>Ensemble realism:</strong> per-singer pitch/timing/vowel
+								scatter (Ternstr&ouml;m 2003), soprano/alto R1 jaw tuning (Henrich
+								et al. 2011), legato breath continuity, and an 8-line Householder
+								hall.
+							</li>
+						</ul>
+					</article>
+				</div>
+			</main>
+		</div>
+		<script type="module" src="./demo.ts"></script>
+	</body>
+</html>

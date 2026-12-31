@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<meta name="color-scheme" content="dark" />
+		<title>Voice Lab &amp; DSP Test — Choir Synthesizer</title>
+		<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23181b23'/><text x='16' y='23' font-size='20' text-anchor='middle' fill='%23f0b865'>♪</text></svg>" />
+		<link rel="stylesheet" href="./style.css" />
+	</head>
+	<body>
+		<div class="shell">
+			<header class="top-bar">
+				<div>
+					<h1><span>Choir</span> Voice Lab &amp; DSP Diagnostics</h1>
+					<p>
+						Audition Soprano, Alto, Tenor and Bass vocal tracts individually and run
+						in-browser AudioWorklet + WASM verification tests.
+					</p>
+				</div>
+				<nav aria-label="Pages">
+					<a href="./index.html">Choir Studio</a>
+					<a href="./test.html" aria-current="page">Voice Lab &amp; DSP Test</a>
+				</nav>
+			</header>
+
+			<main>
+				<div class="toolbar">
+					<button type="button" class="action-btn primary" id="run-diagnostics">
+						Run Browser DSP Self-Test Suite
+					</button>
+					<button type="button" class="action-btn" id="sweep-vowels">
+						Sweep Vowels (Oo &rarr; Ee)
+					</button>
+					<button type="button" class="action-btn" id="test-onsets">
+						Audition Open / M / N Onsets
+					</button>
+					<button type="button" class="action-btn" id="test-hum">
+						Audition Nasal Hum
+					</button>
+					<button type="button" class="action-btn danger" id="stop-lab">
+						Stop
+					</button>
+				</div>
+
+				<div class="scope-panel">
+					<canvas id="lab-scope" width="1160" height="150"></canvas>
+				</div>
+
+				<div id="diag-results" class="diag-list"></div>
+
+				<h2 class="section-title">SATB Voice Sections</h2>
+				<div class="voice-grid" id="voice-grid"></div>
+			</main>
+		</div>
+		<script type="module" src="./test.ts"></script>
+	</body>
+</html>

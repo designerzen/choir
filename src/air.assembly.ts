@@ -1,0 +1,339 @@
+// @ts-nocheck AssemblyScript, not TypeScript
+/* oxlint-disable */
+// The air of the choir: glottal flow and the waves in every singer's trachea, tract and nose, plus
+// the hall. AssemblyScript, compiled to air.wasm. `processor.js` moves the muscles and calls this;
+// it documents the model and its sources. After a change, from this directory:
+//
+//   npx -p assemblyscript@0.28 asc air.assembly.ts -o air.wasm -O3 --converge --noAssert \
+//     --runtime stub --enable simd --initialMemory 16 --use abort=
+//
+// A tract is cut into pieces that sound crosses in half a sample. Waves going out (f) and back (b)
+// are kept apart for even and odd pieces, so each half step reads two arrays and writes the other
+// two, four joints at a time.
+
+/** Pairs of pieces a tract can have, with room for a vector to overrun. */
+const PAIRS = 36
+const NOSE = 24
+const F = PAIRS * 4
+const G = NOSE * 4
+
+// One singer in memory: arrays of f32, then scalars of f64.
+const FE = 0
+const FO = F
+const BE = 2 * F
+const BO = 3 * F
+const R1 = 4 * F
+const R2 = 5 * F
+const LOSS = 6 * F
+const NFE = 7 * F
+const NFO = NFE + G
+const NBE = NFE + 2 * G
+const NBO = NFE + 3 * G
+const LUNGS = NFE + 4 * G
+const OUT = LUNGS + 512
+const S = OUT + 128
+export const scalars: i32 = S
+export const size: i32 = S + 48 * 8
+
+const PHASES: i32 = 512
+const C: f64 = 35000
+const RHO: f64 = 0.00114
+const KT: f64 = 1.1
+const TRACHEA: f64 = 2.5
+
+export const singers: i32 = 262144
+/** Chest then head: area of the glottis by gap and phase, f32. */
+export const folds: i32 = 1024
+const HEAD = 17 * (PHASES + 1) * 4
+/** Shared by all noses: joints, losses, then radiation of the nostrils. */
+export const nose: i32 = 131072
+
+function get(p: usize, i: i32): f64 {
+	return load<f64>(p + S + (i << 3))
+}
+function set(p: usize, i: i32, x: f64): void {
+	store<f64>(p + S + (i << 3), x)
+}
+
+/** Waves meeting in the middle of each pair, with the losses of the pair. */
+function inner(p: usize, fe: i32, fo: i32, be: i32, bo: i32, r: usize, g: usize, n: i32): void {
+	for (let j = 0; j < n; j += 16) {
+		const x = v128.load(p + fe + j)
+		const y = v128.load(p + bo + j)
+		const w = f32x4.mul(v128.load(r + j), f32x4.sub(x, y))
+		const loss = v128.load(g + j)
+		v128.store(p + fo + j, f32x4.mul(f32x4.add(x, w), loss))
+		v128.store(p + be + j, f32x4.mul(f32x4.add(y, w), loss))
+	}
+}
+/**
+ * Waves meeting between one pair and the next, with `first` entering at the near end. Every load and
+ * store is of a whole aligned vector and the shift by one happens in registers, as loading across
+ * two vectors just stored would stall the processor at each step.
+ */
+function outer(p: usize, fe: i32, fo: i32, be: i32, bo: i32, r: usize, n: i32, first: f32): void {
+	let ahead = f32x4.splat(first)
+	let near = v128.load(p + be)
+	for (let j = 0; j < n; j += 16) {
+		const far = v128.load(p + be + j + 16)
+		const x = v128.load(p + fo + j)
+		const y = v128.shuffle<f32>(near, far, 1, 2, 3, 4)
+		const w = f32x4.mul(v128.load(r + j), f32x4.sub(x, y))
+		const next = f32x4.add(x, w)
+		v128.store(p + fe + j, v128.shuffle<f32>(ahead, next, 3, 4, 5, 6))
+		v128.store(p + bo + j, f32x4.add(y, w))
+		ahead = next
+		near = far
+	}
+}
+
+/** Runs one singer for n samples, at most 32, leaving their sound in the singer's `out`. */
+export function sing(p: usize, from: i32, to: i32): void {
+	let phase = get(p, 0)
+	let inc = get(p, 1)
+	const dInc = get(p, 2)
+	let amp = get(p, 3)
+	const dAmp = get(p, 4)
+	let leak = get(p, 5)
+	const dLeak = get(p, 6)
+	let src = get(p, 7)
+	const dSrc = get(p, 8)
+	const rowPart = get(p, 9)
+	const mix = get(p, 10)
+	const reynolds = get(p, 11)
+	const entry = get(p, 12)
+	const entryZ = get(p, 13)
+	const noise = get(p, 14)
+	const lip0 = get(p, 15)
+	const lip1 = get(p, 16)
+	const lip2 = get(p, 17)
+	const lipGain = get(p, 18)
+	const extra = get(p, 19)
+	const whole = get(p, 20) > 0
+	const port = get(p, 21)
+	const gate = get(p, 22)
+	const throatArea = get(p, 23)
+	const mouthArea = get(p, 24)
+	const nasal = get(p, 25) > 0
+	const pairs = <i32>get(p, 26)
+	const row = <i32>get(p, 27)
+	const trachea = <i32>get(p, 28)
+	const velum = (<i32>get(p, 29)) << 2
+	const pinch = get(p, 30)
+	let lipF = get(p, 32)
+	let lipB = get(p, 33)
+	let ap = get(p, 34)
+	let apIn = get(p, 35)
+	let apWait = get(p, 36)
+	let lungLow = get(p, 37)
+	let hiss1 = get(p, 38)
+	let hiss2 = get(p, 39)
+	let noseF = get(p, 40)
+	let noseB = get(p, 41)
+	let lungAt = <i32>get(p, 42)
+	let seed = <u32>get(p, 43)
+
+	const share = 2 / (throatArea + mouthArea + port)
+	const last = (pairs - 1) << 2
+	const span = pairs << 2
+	const nosePairs = load<i32>(nose + 3 * G)
+	const noseLast = (nosePairs - 1) << 2
+	const noseSpan = nosePairs << 2
+	const nostril0 = <f64>load<f32>(nose + 3 * G + 4)
+	const nostril1 = <f64>load<f32>(nose + 3 * G + 8)
+	const nostril2 = <f64>load<f32>(nose + 3 * G + 12)
+	const nostrilGain = <f64>load<f32>(nose + 3 * G + 16)
+	const root = (4 * KT) / (RHO * C * C)
+	const jet = C / KT
+	const lungZ = (RHO * C) / TRACHEA
+	const table = folds + row * (PHASES + 1) * 4
+
+	for (let i = from; i < to; i++) {
+		// First half step, inside each pair of pieces.
+		inner(p, FE, FO, BE, BO, p + R1, p + LOSS, span)
+
+		// The folds.
+		inc += dInc
+		phase += inc
+		if (phase >= 1) phase -= 1
+		amp += dAmp
+		leak += dLeak
+		src += dSrc
+		const at = phase * PHASES
+		const j = <i32>at
+		const t = at - j
+		const u = 1 - t
+		const k: usize = table + (j << 2)
+		const k2: usize = k + (PHASES + 1) * 4
+		const chest =
+			(1 - rowPart) * (u * load<f32>(k) + t * load<f32>(k, 4)) +
+			rowPart * (u * load<f32>(k2) + t * load<f32>(k2, 4))
+		const head =
+			(1 - rowPart) * (u * load<f32>(k + HEAD) + t * load<f32>(k + HEAD, 4)) +
+			rowPart * (u * load<f32>(k2 + HEAD) + t * load<f32>(k2 + HEAD, 4))
+		const opening = amp * (chest + mix * (head - chest)) + leak
+
+		// The trachea ends in the lungs, 20 cm of air away, which send most of a wave back.
+		const back = <f64>load<f32>(p + LUNGS + (((lungAt - trachea) & 127) << 2))
+		lungLow += 0.55 * (back - lungLow)
+		const below = src - 0.8 * lungLow
+		const above = <f64>load<f32>(p + BE)
+		const drive = below - above
+		const q = opening / entry
+		let flow = opening * jet * (Math.sqrt(q * q + root * Math.abs(drive)) - q)
+		if (drive < 0) flow = -flow
+		// Fast air through the slit turns turbulent, so the hiss pulses with the voice.
+		const re = Math.abs(flow) * reynolds
+		seed ^= seed << 13
+		seed ^= seed >> 17
+		seed ^= seed << 5
+		hiss1 += 0.3 * (<f64>(<i32>seed) * 4.656612873077393e-10 - hiss1)
+		hiss2 += 0.045 * (hiss1 - hiss2)
+		if (re > 1200) {
+			// Turbulence can take no more than a share of the flow that feeds it.
+			const most = 0.1 * Math.abs(flow)
+			const gust = noise * (re * re - 1.44e6) * (hiss1 - hiss2)
+			flow += Math.max(-most, Math.min(most, gust))
+		}
+		store<f32>(p + LUNGS + (lungAt << 2), <f32>(below - lungZ * flow))
+		lungAt = (lungAt + 1) & 127
+
+		// Second half step, between pairs, then the two ends.
+		outer(p, FE, FO, BE, BO, p + R2, span, <f32>(above + entryZ * flow))
+		const x = <f64>load<f32>(p + FO + last)
+		const y = lip0 * x + lip1 * lipF - lip2 * lipB
+		lipF = x
+		lipB = y
+		let sound = (x + y) * lipGain
+		// The last fraction of the tract's length is a delay on the way back.
+		const waited = whole ? apWait : y
+		apWait = y
+		ap = extra * (waited - ap) + apIn
+		apIn = waited
+		store<f32>(p + BO + last, <f32>ap)
+
+		if (nasal) {
+			// Behind the velum throat, mouth and nose meet at one pressure.
+			const throat = <f64>load<f32>(p + FO + velum - 4)
+			const mouth = <f64>load<f32>(p + BE + velum)
+			// The first joint of the nose is the velum itself, which opens and shuts.
+			const nx = <f64>load<f32>(p + NFE)
+			const ny = <f64>load<f32>(p + NBO)
+			const w = gate * (nx - ny)
+			inner(p, NFE, NFO, NBE, NBO, nose, nose + 2 * G, noseSpan)
+			store<f32>(p + NFO, <f32>((nx + w) * pinch))
+			const nb = (ny + w) * pinch
+			store<f32>(p + NBE, <f32>nb)
+			const meet = share * (throatArea * throat + mouthArea * mouth + port * nb)
+			store<f32>(p + BO + velum - 4, <f32>(meet - throat))
+			store<f32>(p + FE + velum, <f32>(meet - mouth))
+			outer(p, NFE, NFO, NBE, NBO, nose + G, noseSpan, <f32>(meet - nb))
+			const a = <f64>load<f32>(p + NFO + noseLast)
+			const b = nostril0 * a + nostril1 * noseF - nostril2 * noseB
+			noseF = a
+			noseB = b
+			store<f32>(p + NBO + noseLast, <f32>b)
+			sound += (a + b) * nostrilGain
+		}
+		store<f32>(p + OUT + (i << 2), <f32>sound)
+	}
+
+	set(p, 0, phase)
+	set(p, 1, inc)
+	set(p, 3, amp)
+	set(p, 5, leak)
+	set(p, 7, src)
+	set(p, 32, lipF)
+	set(p, 33, lipB)
+	set(p, 34, ap)
+	set(p, 35, apIn)
+	set(p, 36, apWait)
+	set(p, 37, lungLow)
+	set(p, 38, hiss1)
+	set(p, 39, hiss2)
+	set(p, 40, noseF)
+	set(p, 41, noseB)
+	set(p, 42, lungAt)
+	set(p, 43, seed)
+}
+
+/** The stage: one ring of f32 per ear that singers sing into, each at their own distance. */
+export const stage: i32 = 135168
+const RING: i32 = 2048
+export function place(p: usize, ear: i32, at: i32, gain: f32, slope: f32, n: i32): void {
+	const ring: usize = stage + ear * RING * 4
+	for (let i = 0; i < n; i++) {
+		const k = ring + (((at + i) & (RING - 1)) << 2)
+		store<f32>(k, load<f32>(k) + load<f32>(p + OUT + (i << 2)) * gain)
+		gain += slope
+	}
+}
+
+/** Two buses of 32 f32 that leave the hall. */
+export const bus: i32 = stage + 2 * RING * 4
+// The hall: twelve lines, each up to 8192 f32, after the singers.
+const LINES: usize = singers + 48 * 4096
+/** Per line: length, position (i32), low-passed and kept share (f32). */
+export const lines: i32 = bus + 256
+
+function diffuse(k: i32, x: f32): f32 {
+	const d: usize = lines + (k << 4)
+	const at = load<i32>(d, 4)
+	const cell = LINES + (k << 15) + (at << 2)
+	const held = load<f32>(cell)
+	const y = held - <f32>0.62 * x
+	store<f32>(cell, x + <f32>0.62 * y)
+	store<i32>(d, at + 1 == load<i32>(d) ? 0 : at + 1, 4)
+	return y
+}
+
+/** Takes n samples off the stage into the buses and lets them ring in the hall. */
+export function hall(at: i32, n: i32, amount: f32): void {
+	const taps: usize = lines + 256
+	for (let i = 0; i < n; i++) {
+		const l: usize = stage + (((at + i) & (RING - 1)) << 2)
+		const r: usize = l + RING * 4
+		let left = load<f32>(l)
+		let right = load<f32>(r)
+		store<f32>(l, 0)
+		store<f32>(r, 0)
+		// A tiny offset keeps the dying tail out of slow subnormal numbers.
+		const inL = diffuse(9, diffuse(8, left + <f32>1e-15))
+		const inR = diffuse(11, diffuse(10, right - <f32>1e-15))
+		let sum: f32 = 0
+		for (let k = 0; k < 8; k++) {
+			const d: usize = lines + (k << 4)
+			// Air and plaster take the top first.
+			const held = load<f32>(LINES + (k << 15) + (load<i32>(d, 4) << 2))
+			const low = load<f32>(d, 8) + <f32>0.42 * (held - load<f32>(d, 8))
+			store<f32>(d, low, 8)
+			const tap = low * load<f32>(d, 12)
+			store<f32>(taps + (k << 2), tap)
+			sum += tap
+		}
+		sum *= 0.25
+		for (let k = 0; k < 8; k++) {
+			const d: usize = lines + (k << 4)
+			const at = load<i32>(d, 4)
+			const tap = load<f32>(taps + (k << 2))
+			store<f32>(LINES + (k << 15) + (at << 2), tap - sum + <f32>0.35 * (k & 1 ? inR : inL))
+			store<i32>(d, at + 1 == load<i32>(d) ? 0 : at + 1, 4)
+			const wet = amount * (k & 2 ? -tap : tap)
+			if (k & 1) right += wet
+			else left += wet
+		}
+		store<f32>(bus + (i << 2), left)
+		store<f32>(bus + 128 + (i << 2), right)
+	}
+}
+
+/** Zeroes the stage ring and hall delay lines once the room has gone silent. */
+export function clearHall(): void {
+	memory.fill(stage, 0, 2 * RING * 4)
+	memory.fill(LINES, 0, 12 * 32768)
+	for (let k = 0; k < 12; k++) {
+		const d: usize = lines + (k << 4)
+		store<i32>(d, 0, 4)
+		store<f32>(d, 0, 8)
+	}
+}

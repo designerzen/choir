@@ -1,0 +1,57 @@
+{
+	"name": "choir",
+	"version": "0.1.0",
+	"description": "Physically modelled procedural choir synthesizer (Web Audio AudioWorklet + SIMD WebAssembly) of up to 48 individual singers",
+	"license": "AGPL-3.0-or-later",
+	"type": "module",
+	"main": "index.ts",
+	"types": "index.ts",
+	"exports": {
+		".": "./index.ts",
+		"./models": "./src/models.ts",
+		"./voices": "./src/voices.ts",
+		"./engine": "./src/choir-engine.ts",
+		"./processor": "./src/processor.js"
+	},
+	"files": [
+		"index.ts",
+		"src",
+		"LICENSE",
+		"THIRD_PARTY_NOTICES.md"
+	],
+	"engines": {
+		"node": ">=22.12"
+	},
+	"packageManager": "pnpm@12.31.0",
+	"scripts": {
+		"dev": "vite --host 127.0.0.1",
+		"build": "vite build",
+		"preview": "vite preview --host 127.0.0.1",
+		"type-check": "tsc --noEmit",
+		"test": "vitest run",
+		"build:wasm": "npx -p assemblyscript@0.28 asc src/air.assembly.ts -o src/air.wasm -O3 --converge --noAssert --runtime stub --enable simd --initialMemory 16 --use abort="
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/designerzen/choir.git"
+	},
+	"keywords": [
+		"choir",
+		"voice",
+		"vocal-tract",
+		"physical-modelling",
+		"synthesizer",
+		"web-audio",
+		"audioworklet",
+		"wasm",
+		"simd",
+		"audiobus",
+		"harmoneasy"
+	],
+	"devDependencies": {
+		"@types/node": "^22.15.0",
+		"typescript": "~5.9.3",
+		"vite": "^8.4.5",
+		"vitest": "^5.1.2"
+	}
+}
