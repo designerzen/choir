@@ -33,18 +33,14 @@ const LUNGS = NFE + 4 * G
 const OUT = LUNGS + 512
 const S = OUT + 128
 export const scalars: i32 = S
-export const size: i32 = S + 48 * 8
+export const size: i32 = S + 64 * 8
 
-const PHASES: i32 = 512
 const C: f64 = 35000
 const RHO: f64 = 0.00114
 const KT: f64 = 1.1
 const TRACHEA: f64 = 2.5
 
 export const singers: i32 = 262144
-/** Chest then head: area of the glottis by gap and phase, f32. */
-export const folds: i32 = 1024
-const HEAD = 17 * (PHASES + 1) * 4
 /** Shared by all noses: joints, losses, then radiation of the nostrils. */
 export const nose: i32 = 131072
 
@@ -89,7 +85,7 @@ function outer(p: usize, fe: i32, fo: i32, be: i32, bo: i32, r: usize, n: i32, f
 
 /** Runs one singer for n samples, at most 32, leaving their sound in the singer's `out`. */
 export function sing(p: usize, from: i32, to: i32): void {
-	let phase = get(p, 0)
+	const threshold = get(p, 0)
 	let inc = get(p, 1)
 	const dInc = get(p, 2)
 	let amp = get(p, 3)
@@ -98,7 +94,7 @@ export function sing(p: usize, from: i32, to: i32): void {
 	const dLeak = get(p, 6)
 	let src = get(p, 7)
 	const dSrc = get(p, 8)
-	const rowPart = get(p, 9)
+	const gap = get(p, 9)
 	const mix = get(p, 10)
 	const reynolds = get(p, 11)
 	const entry = get(p, 12)
@@ -116,7 +112,7 @@ export function sing(p: usize, from: i32, to: i32): void {
 	const mouthArea = get(p, 24)
 	const nasal = get(p, 25) > 0
 	const pairs = <i32>get(p, 26)
-	const row = <i32>get(p, 27)
+	const asymmetry = get(p, 27)
 	const trachea = <i32>get(p, 28)
 	const velum = (<i32>get(p, 29)) << 2
 	const pinch = get(p, 30)
@@ -133,7 +129,7 @@ export function sing(p: usize, from: i32, to: i32): void {
 	let lungAt = <i32>get(p, 42)
 	let seed = <u32>get(p, 43)
 	// One perturbation per glottal cycle. Smooth the area change through
-	// closure so a leaky glottis never jumps at the phase wrap.
+	// closure so a leaky glottis never jumps at the cycle boundary.
 	let jitter = get(p, 44)
 	let shimmer = get(p, 45)
 	let target = get(p, 46)
@@ -153,37 +149,91 @@ export function sing(p: usize, from: i32, to: i32): void {
 	const root = (4 * KT) / (RHO * C * C)
 	const jet = C / KT
 	const lungZ = (RHO * C) / TRACHEA
-	const table = folds + row * (PHASES + 1) * 4
+	// Displacement and velocity (scaled by angular frequency) for
+	// inferior left/right and superior left/right masses respectively.
+	let x = get(p, 48),
+		v = get(p, 49),
+		y = get(p, 50),
+		w = get(p, 51)
+	let a = get(p, 52),
+		b = get(p, 53),
+		c = get(p, 54),
+		d = get(p, 55)
+	const damping = 1.2 - 0.45 * mix
+	const stiffness = 3.2 + 0.8 * mix
+	const relaxation = get(p, 56)
+	const bass = get(p, 57),
+		middle = get(p, 58),
+		treble = get(p, 59)
+	let low = get(p, 60),
+		body = get(p, 61)
+	const lowPole = get(p, 62),
+		highPole = get(p, 63)
 
+	// Evaluate frequency at the midpoint of this short ramp. Integrating
+	// a linear ramp this way preserves phase across the full slice.
+	const centre = inc + 0.5 * (to - from + 1) * dInc
+	const h = 6.28318530718 * centre * (1 + jitter + 0.001 * loadRatio)
+	const damp = 1 / (1 + damping * h)
+	const inverseThreshold = 1 / threshold
+	// Energy-preserving spring step via the tangent half-angle identity.
+	const t = h * (0.5 + h * h * (1.0 / 24 + (h * h) / 240))
+	const sin = (2 * t) / (1 + t * t)
+	const cos = 1 - t * sin
 	for (let i = from; i < to; i++) {
 		// First half step, inside each pair of pieces.
 		inner(p, FE, FO, BE, BO, p + R1, p + LOSS, span)
 
 		// The folds.
 		inc += dInc
-		phase += inc * (1 + jitter + 0.001 * loadRatio)
-		if (phase >= 1) {
-			phase -= 1
+		const previous = x + y
+		amp += dAmp
+		leak += dLeak
+		src += dSrc
+		// The pressure excess changes the sign of the damping. Saturate
+		// with mechanical energy, and couple the two sides through drag.
+		const excess = Math.min(8, src * inverseThreshold - 1 - 0.08 * loadRatio)
+		const gain = relaxation / Math.max(0.15, Math.min(1, Math.abs(excess)))
+		const gx = 1 + gain * (excess - x * x - v * v)
+		const gy = 1 + gain * (excess - y * y - w * w)
+		const drag = 0.09 * h * (w - v)
+		const contact = Math.min(0, 0.5 * (x + y) + gap)
+		const recoil = -0.006 * h * contact
+		v += drag + recoil + h * (asymmetry * x + 0.003 * (a - x))
+		w += recoil - drag + h * (-asymmetry * y + 0.003 * (c - y))
+		const nx = gx * (cos * x + sin * v)
+		const ny = gy * (cos * y + sin * w)
+		v = gx * (cos * v - sin * x)
+		w = gy * (cos * w - sin * y)
+		x = nx
+		y = ny
+		// Turbulent seeding lets phonation restart after a long breath.
+		if (x * x + v * v < 0.0001 && excess > 0) v += 0.012
+		if (y * y + w * w < 0.0001 && excess > 0) w += 0.012
+		// Upper margins lag the lower ones. Implicit viscous damping
+		// keeps both springs stable at the highest supported pitch.
+		const stop = 0.04 * Math.min(0, 0.5 * (a + c) + gap)
+		b = (b + h * (stiffness * (x - a) - stop)) * damp
+		d = (d + h * (stiffness * (y - c) - stop)) * damp
+		a += h * b
+		c += h * d
+		if (previous < 0 && x + y >= 0) {
 			jitter = irregularity * 0.003 * (<f64>(seed & 65535) / 32768 - 1)
 			target = irregularity * 0.025 * (<f64>(seed >> 16) / 32768 - 1)
 		}
 		shimmer += 4 * inc * (target - shimmer)
-		amp += dAmp
-		leak += dLeak
-		src += dSrc
-		const at = phase * PHASES
-		const j = <i32>at
-		const t = at - j
-		const u = 1 - t
-		const k: usize = table + (j << 2)
-		const k2: usize = k + (PHASES + 1) * 4
-		const chest =
-			(1 - rowPart) * (u * load<f32>(k) + t * load<f32>(k, 4)) +
-			rowPart * (u * load<f32>(k2) + t * load<f32>(k2, 4))
-		const head =
-			(1 - rowPart) * (u * load<f32>(k + HEAD) + t * load<f32>(k + HEAD, 4)) +
-			rowPart * (u * load<f32>(k2 + HEAD) + t * load<f32>(k2 + HEAD, 4))
-		const opening = amp * (1 + shimmer) * (chest + mix * (head - chest)) + leak
+		const lower = 0.5 * (x + y)
+		const upper = 0.5 * (a + c)
+		// At low pressure the pliant edges meet gradually. Increased
+		// adduction reduces the transition region and brightens closure.
+		const energy = x * x + v * v
+		const softness = 0.001 + 0.018 / (1 + 4 * energy)
+		const delta = lower - upper
+		const width =
+			0.31 * (lower + upper - Math.sqrt(delta * delta + softness)) +
+			gap * Math.sqrt(0.001 + energy)
+		const area = 0.5 * (width + Math.sqrt(width * width + softness))
+		const opening = amp * (1 + shimmer) * area + leak
 
 		// The trachea ends in the lungs, 20 cm of air away, which send most of a wave back.
 		const back = <f64>load<f32>(p + LUNGS + (((lungAt - trachea) & 127) << 2))
@@ -214,14 +264,14 @@ export function sing(p: usize, from: i32, to: i32): void {
 
 		// Second half step, between pairs, then the two ends.
 		outer(p, FE, FO, BE, BO, p + R2, span, <f32>(above + entryZ * flow))
-		const x = <f64>load<f32>(p + FO + last)
-		const y = lip0 * x + lip1 * lipF - lip2 * lipB
-		lipF = x
-		lipB = y
-		let sound = (x + y) * lipGain
+		const outgoing = <f64>load<f32>(p + FO + last)
+		const reflected = lip0 * outgoing + lip1 * lipF - lip2 * lipB
+		lipF = outgoing
+		lipB = reflected
+		let sound = (outgoing + reflected) * lipGain
 		// The last fraction of the tract's length is a delay on the way back.
-		const waited = whole ? apWait : y
-		apWait = y
+		const waited = whole ? apWait : reflected
+		apWait = reflected
 		ap = extra * (waited - ap) + apIn
 		apIn = waited
 		store<f32>(p + BO + last, <f32>ap)
@@ -249,10 +299,23 @@ export function sing(p: usize, from: i32, to: i32): void {
 			store<f32>(p + NBO + noseLast, <f32>b)
 			sound += (a + b) * nostrilGain
 		}
+		// Complementary bands sum exactly to the unmodified signal at unity.
+		low += lowPole * (sound - low)
+		body += highPole * (sound - body)
+		sound = bass * low + middle * (body - low) + treble * (sound - body)
 		store<f32>(p + OUT + (i << 2), <f32>sound)
 	}
 
-	set(p, 0, phase)
+	set(p, 48, x)
+	set(p, 49, v)
+	set(p, 50, y)
+	set(p, 51, w)
+	set(p, 52, a)
+	set(p, 53, b)
+	set(p, 54, c)
+	set(p, 55, d)
+	set(p, 60, low)
+	set(p, 61, body)
 	set(p, 1, inc)
 	set(p, 3, amp)
 	set(p, 5, leak)

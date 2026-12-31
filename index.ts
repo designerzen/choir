@@ -1,6 +1,10 @@
 export { CHOIR_NOSE, CHOIR_VOICES, CHOIR_VOWELS, type ChoirVoice } from "./src/voices.ts"
 export {
 	CHOIR_CONTROLS,
+	CHOIR_ENGINES,
+	CHOIR_PHRASES,
+	parseSyllables,
+	type ChoirMode,
 	CHOIR_DEFAULTS,
 	CHOIR_ENSEMBLES,
 	CHOIR_KNOBS,

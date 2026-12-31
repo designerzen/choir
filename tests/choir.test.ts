@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs"
 import { afterAll, describe, expect, it, vi } from "vitest"
 import {
 	CHOIR_DEFAULTS,
+	CHOIR_ENGINES,
+	parseSyllables,
 	CHOIR_STYLES,
 	CHOIR_VOWELS,
 	choirProcessorConfig,
@@ -41,7 +43,11 @@ type Event = { type: string; number: number; time: number; velocity?: number; va
 
 afterAll(() => vi.unstubAllGlobals())
 
-function sing(events: Event[], seconds: number, patch = {}, rate = RATE,
+function sing(
+	events: Event[],
+	seconds: number,
+	patch = {},
+	rate = RATE,
 	inspect?: (node: any, time: number) => void
 ): Float32Array {
 	let Processor: any
@@ -261,7 +267,8 @@ describe("ensemble phrasing and source", () => {
 		let watched = 0
 		let minimum = Infinity
 		const events = [
-			note, { ...note, number: 59 },
+			note,
+			{ ...note, number: 59 },
 			{ type: "off", number: 55, time: 1 },
 			{ type: "off", number: 59, time: 1 },
 			{ ...note, time: 1, number: 60 },
@@ -324,5 +331,75 @@ describe("ensemble phrasing and source", () => {
 		const residual = difference.map((v, i) => v - dry[i])
 		expect(peak(residual.slice(0, 0.01 * RATE))).toBeLessThan(1e-6)
 		expect(rms(residual.slice(0.05 * RATE, 0.08 * RATE))).toBeGreaterThan(1e-6)
+	})
+})
+
+describe("solo models and conducting", () => {
+	it("renders three distinct, stable dry voices", () => {
+		const takes = CHOIR_ENGINES.map((mode) =>
+			held(60, { mode, ensemble: "Tenors", vibrato: 0.16, scatter: 0.7 })
+		)
+		for (const x of takes) {
+			expect(rms(x)).toBeGreaterThan(0.001)
+			expect(peak(x)).toBeLessThan(1)
+		}
+		for (const i of [1, 2]) {
+			expect(rms(takes[i].map((x, k) => x - takes[i - 1][k]))).toBeGreaterThan(0.0001)
+		}
+	})
+
+	it("keeps a singer between detached notes and lets the upper folds lag", () => {
+		const identities = new Set()
+		let lag = 0,
+			asymmetry = 0
+		sing(
+			[
+				{ type: "on", time: 0, number: 55 },
+				{ type: "off", time: 0.4, number: 55 },
+				{ type: "on", time: 1.2, number: 57 }
+			],
+			1.7,
+			{ mode: "Organic", ensemble: "Tenors" },
+			RATE,
+			(node) => {
+				for (const singer of node.singers) {
+					if (!singer.held) continue
+					identities.add(singer.who)
+					const v = singer.v
+					lag = Math.max(lag, Math.abs(v[48] - v[52]))
+					asymmetry = Math.max(asymmetry, Math.abs(v[48] - v[50]))
+				}
+			}
+		)
+		expect(identities.size).toBe(1)
+		expect(lag).toBeGreaterThan(0.1)
+		expect(asymmetry).toBeGreaterThan(0.001)
+	})
+
+	it("shares syllables across chords and glides through diphthongs", () => {
+		const sequence = parseSyllables("Lah-ee  Moh")
+		expect(sequence).toEqual([
+			{ onset: "L", from: 2, to: 4 },
+			{ onset: "M", from: 1, to: 1 }
+		])
+		expect(parseSyllables("Lah XYZ")).toEqual([])
+		const onsets = new Set<string>()
+		let lastVowel = 0
+		sing(
+			[
+				{ type: "on", time: 0, number: 55 },
+				{ type: "on", time: 0.01, number: 59 },
+				{ type: "on", time: 1, number: 62 }
+			],
+			1.2,
+			{ sequence, mode: "Hybrid" },
+			RATE,
+			(node, t) => {
+				if (t > 0.9 && t < 1) lastVowel = node.singers[0].vowel
+				if (t > 1.1) for (const n of node.notes) onsets.add(n.number + n.syllable.onset)
+			}
+		)
+		expect(lastVowel).toBeGreaterThan(3.9)
+		expect([...onsets]).toEqual(["55L", "59L", "62M"])
 	})
 })

@@ -1,3 +1,4 @@
+import { gestures, weights } from "./performance.ts"
 import { profiles } from "./profiles.ts"
 import { CHOIR_NOSE, CHOIR_VOICES, CHOIR_VOWELS } from "./voices.ts"
 
@@ -132,7 +133,35 @@ export const CHOIR_STYLES: Record<string, ChoirStyle> = {
 	}
 }
 
+export const CHOIR_ENGINES = ["Physical", "Organic", "Hybrid"] as const
+export type ChoirMode = (typeof CHOIR_ENGINES)[number]
+export const CHOIR_PHRASES = [
+	"Off",
+	"Lah Leh Lee Loh Loo",
+	"Mah Nah Yah",
+	"Hah-ee Loh-oo",
+	"Wee Ah Loh"
+] as const
+
+/** One initial consonant and one or two vowels per chord, e.g. Lah-ee. */
+export function parseSyllables(text: string) {
+	const result = []
+	for (const word of text.trim().toLowerCase().split(/\s+/)) {
+		const match = /^([mnlhwy]?)(oo|oh|ah|eh|ee)(?:-(oo|oh|ah|eh|ee))?$/.exec(word)
+		if (!match) return []
+		const vowel = (v: string) => CHOIR_VOWELS.findIndex((name) => name.toLowerCase() === v)
+		result.push({
+			onset: match[1].toUpperCase() || "Open",
+			from: vowel(match[2]),
+			to: vowel(match[3] ?? match[2])
+		})
+	}
+	return result
+}
+
 export interface ChoirSettings {
+	mode: ChoirMode
+	phrase: string
 	ensemble: ChoirEnsemble
 	onset: ChoirOnset
 	singers: number
@@ -154,6 +183,8 @@ export interface ChoirSettings {
 }
 
 export const CHOIR_DEFAULTS: ChoirSettings = {
+	mode: "Organic",
+	phrase: "Off",
 	ensemble: CHOIR_ENSEMBLES[0],
 	onset: CHOIR_ONSETS[0],
 	singers: 6,
@@ -176,6 +207,8 @@ export const CHOIR_DEFAULTS: ChoirSettings = {
 
 /** Settings in the units of the model, as the processor reads them. */
 export interface ChoirProcessorSettings {
+	mode?: ChoirMode
+	sequence?: ReturnType<typeof parseSyllables>
 	ensemble: ChoirEnsemble
 	onset: ChoirOnset
 	/** Singers on each note, as long as there are enough to go round. */
@@ -220,6 +253,13 @@ export function sanitiseChoirSettings(
 	current: ChoirSettings = CHOIR_DEFAULTS
 ): ChoirSettings {
 	const next: ChoirSettings = { ...current }
+	if (CHOIR_ENGINES.some((name) => name === patch.mode)) next.mode = patch.mode as ChoirMode
+	if (
+		typeof patch.phrase === "string" &&
+		patch.phrase.length <= 256 &&
+		(patch.phrase === "Off" || parseSyllables(patch.phrase).length)
+	)
+		next.phrase = patch.phrase
 	if (CHOIR_ENSEMBLES.some((name) => name === patch.ensemble)) {
 		next.ensemble = patch.ensemble as ChoirEnsemble
 	}
@@ -236,6 +276,8 @@ export function sanitiseChoirSettings(
 
 export function toProcessorSettings(s: ChoirSettings): ChoirProcessorSettings {
 	return {
+		mode: s.mode,
+		sequence: parseSyllables(s.phrase),
 		ensemble: s.ensemble,
 		onset: s.onset,
 		singers: s.singers,
@@ -277,6 +319,8 @@ export const choirProcessorConfig = (name: string) => ({
 	name,
 	voices: CHOIR_VOICES,
 	profiles,
+	gestures,
+	weights,
 	nose: CHOIR_NOSE,
 	vowels: CHOIR_VOWELS.length,
 	seed: 1729

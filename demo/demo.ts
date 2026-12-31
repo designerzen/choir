@@ -1,5 +1,8 @@
 import {
 	CHOIR_CONTROLS,
+	CHOIR_ENGINES,
+	CHOIR_DEFAULTS,
+	CHOIR_PHRASES,
 	CHOIR_ENSEMBLES,
 	CHOIR_KNOBS,
 	CHOIR_ONSETS,
@@ -40,27 +43,7 @@ async function ensureEngine(): Promise<ChoirEngine> {
 	return engine!
 }
 
-const currentOptions = () =>
-	engine?.options ?? {
-		ensemble: CHOIR_ENSEMBLES[0],
-		onset: CHOIR_ONSETS[0],
-		singers: 6,
-		vowel: 50,
-		hum: 0,
-		support: 100,
-		breathiness: 25,
-		ring: 30,
-		vibratoDepth: 22,
-		vibratoRate: 100,
-		scatter: 100,
-		attack: 90,
-		release: 180,
-		glide: 100,
-		tune: 0,
-		reverb: 35,
-		hall: 2.4,
-		volume: 75
-	}
+const currentOptions = () => engine?.options ?? CHOIR_DEFAULTS
 
 async function patchSettings(patch: Record<string, unknown>): Promise<void> {
 	const eng = await ensureEngine()
@@ -96,6 +79,19 @@ for (const name of Object.keys(CHOIR_STYLES)) {
 	btn.addEventListener("click", () => void patchSettings(CHOIR_STYLES[name]))
 	stylePills.append(btn)
 	styleButtons.set(name, btn)
+}
+
+const selectors = new Map<HTMLButtonElement, () => boolean>()
+for (const key of ["mode", "phrase"] as const) {
+	for (const name of key === "mode" ? CHOIR_ENGINES : CHOIR_PHRASES) {
+		const btn = document.createElement("button")
+		btn.type = "button"
+		btn.className = "pill"
+		btn.textContent = name
+		btn.addEventListener("click", () => void patchSettings({ [key]: name }))
+		document.getElementById(key + "-pills")!.append(btn)
+		selectors.set(btn, () => currentOptions()[key] === name)
+	}
 }
 
 // Ensemble pills
@@ -171,6 +167,10 @@ for (const key of CHOIR_KNOBS) {
 
 function syncUI(): void {
 	const s = currentOptions()
+	for (const [button, selected] of selectors) {
+		button.classList.toggle("active", selected())
+		button.setAttribute("aria-pressed", String(selected()))
+	}
 	const activeStyle = matchChoirStyle(s)
 	const activeVowel = matchChoirVowel(s.vowel)
 	for (const [name, btn] of styleButtons) btn.classList.toggle("active", name === activeStyle)
