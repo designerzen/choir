@@ -71,7 +71,9 @@ export default function registerChoirProcessor(config) {
 		row: 27,
 		trachea: 28,
 		velum: 29,
-		pinch: 30
+		pinch: 30,
+		irregularity: 31,
+		load: 47
 	}
 	const POINTS = voices[0].diameters[0].length
 	/** Loudness of the lips' pressure on the output, for a comfortable six singers at 0.2. */
@@ -116,7 +118,10 @@ export default function registerChoirProcessor(config) {
 				let area = 0
 				for (let s = 0; s < strips; s++) {
 					const z = (s + 0.5) / strips
-					area += Math.max(0, gap * 2 * z + Math.sin(Math.PI * z) * swing)
+					// Compliant contact over a small part of the excursion. A hard
+					// max creates one discontinuity in slope per strip per closure.
+					const distance = gap * 2 * z + Math.sin(Math.PI * z) * swing
+					area += 0.5 * (distance + Math.sqrt(distance * distance + 0.0016))
 				}
 				bank[g * (PHASES + 1) + p] = area / strips
 			}
@@ -180,6 +185,7 @@ export default function registerChoirProcessor(config) {
 	/** Who sings: body, habits and seat stay the same whenever this person sings. */
 	function person(type, index) {
 		const voice = voices[type]
+		const profile = config.profiles[type][index % config.profiles[type].length]
 		const bend = Array.from({ length: 4 }, () => 0.035 * normal())
 		// Four rows on an arc, sections side by side: sopranos, tenors, basses, altos.
 		const block = [-0.75, 0.75, -0.25, 0.25][type]
@@ -189,7 +195,8 @@ export default function registerChoirProcessor(config) {
 		return {
 			type,
 			voice,
-			length: voice.length * (1 + 0.028 * normal()),
+			profile,
+			length: (0.45 * voice.length + 0.55 * profile.length) * (1 + 0.016 * normal()),
 			bend,
 			tuning: normal(),
 			vibratoRate: 5.4 + 0.45 * normal() * 0.8 + (type < 2 ? 0.15 : -0.1),
@@ -235,6 +242,7 @@ export default function registerChoirProcessor(config) {
 		/** Prepares a person's body: their tract at each vowel, cut into pieces of the waveguide. */
 		embody(who) {
 			if (this.who === who) {
+				this.silence()
 				return
 			}
 			this.who = who
@@ -253,6 +261,7 @@ export default function registerChoirProcessor(config) {
 			v[SCALAR.trachea] = Math.min(126, Math.round((2 * nose.trachea * rate) / C))
 			for (let vowel = 0; vowel <= VOWELS; vowel++) {
 				const from = voice.diameters[vowel]
+				const modes = who.profile.modes[vowel === VOWELS ? 2 : vowel]
 				for (let i = 0; i < n; i++) {
 					const at = (i + 0.5) / pieces
 					const x = clamp(at * POINTS - 0.5, 0, POINTS - 1.001)
@@ -261,6 +270,13 @@ export default function registerChoirProcessor(config) {
 					for (let k = 0; k < bend.length; k++) {
 						warp += bend[k] * Math.cos(Math.PI * (k + 1) * at)
 					}
+					// Retain the measured singer's resonances, with shrinkage towards
+					// the section mean to limit errors from sparse sung harmonics.
+					let delta = 0
+					for (let k = 0; k < modes.length; k++) {
+						delta += modes[k] * Math.cos(Math.PI * (k + 1) * at)
+					}
+					warp *= Math.exp(clamp(0.00055 * delta, -0.28, 0.28))
 					this.shape[vowel * SECTIONS + i] =
 						(from[j] + (x - j) * (from[j + 1] - from[j])) * warp
 				}
@@ -272,6 +288,13 @@ export default function registerChoirProcessor(config) {
 			for (const [side, ear] of [-0.09, 0.09].entries()) {
 				const far = Math.hypot(x - ear, y)
 				const angle = Math.atan2(x, y)
+				// Image sources across the side walls and the wall behind the choir.
+				const wall = Math.hypot(ear - (ear < 0 ? -11 : 11) + x, y)
+				const rear = Math.hypot(ear - x, 15 - y)
+				this.stage[side].echoes = [wall, rear].map((distance) => ({
+					line: Math.min(2048 - CHUNK, Math.round(((distance - 2) / 350) * rate)),
+					level: 0.5 * far / distance
+				}))
 				this.stage[side].line = Math.round(((far - 2) / 350) * rate)
 				// The head shades the far ear; distance weakens the direct sound.
 				this.stage[side].level =
@@ -286,6 +309,7 @@ export default function registerChoirProcessor(config) {
 			}
 			// What the waves left behind in the lips, lungs, breath and nostrils.
 			this.v.fill(0, 32, 43)
+			this.v.fill(0, 44, 48)
 			this.velum = this.velumPull = 0
 			this.port = 1e-4
 			this.nasalLeft = 0
@@ -322,6 +346,11 @@ export default function registerChoirProcessor(config) {
 			this.age = this.noteAge = 0
 			this.releaseAge = 0
 			this.pressure = 0
+			this.swing = 0.01
+			this.reserve = 4 + 6 * who.prompt
+			this.draw = 0
+			this.inhale = 0
+			this.correction = this.offset = 0
 			this.power = note.velocity
 			this.v[SCALAR.phase] = random() * 0.5 + 0.5
 			this.vibrato = random() * Math.PI
@@ -329,9 +358,11 @@ export default function registerChoirProcessor(config) {
 			this.pitch = note.number - s.scatter * (0.3 + 0.25 * random())
 			this.speed = 0
 			this.miss = 0.13 * normal()
-			this.vowel = s.vowel
+			this.vowel = s.onset === "Y" ? 4 : s.onset === "W" ? 0 : s.vowel
 			this.hum = s.hum
-			this.consonant = this.pull = this.closing = s.onset === "Open" ? 0 : 1
+			this.lateral = 0
+			this.articulate(s, 1)
+			this.consonant = this.pull = this.closing
 			this.jaw = 0
 			this.balance = this.earBalance(this.vowel, note.number, this.hum)
 			this.loudness = undefined
@@ -343,6 +374,11 @@ export default function registerChoirProcessor(config) {
 				this.port = nose.port
 			}
 		}
+		articulate(s, emphasis) {
+			this.onset = s.onset
+			this.closing = this.onset === "M" || this.onset === "N" ? emphasis : 0
+			this.emphasis = emphasis
+		}
 		/** Carries on to another note in the same breath. */
 		slur(note, delay, s) {
 			this.note = note
@@ -352,7 +388,7 @@ export default function registerChoirProcessor(config) {
 			this.releaseAge = 0
 			this.miss = 0.13 * normal()
 			// Inside a phrase a consonant only leans on the line.
-			this.closing = s.onset === "Open" ? 0 : 0.85
+			this.articulate(s, 0.85)
 			this.speaking = true
 		}
 		release(delay) {
@@ -370,6 +406,10 @@ export default function registerChoirProcessor(config) {
 			const ready = this.wait <= 0
 			const singing = this.held || !ready
 			const scatter = s.scatter
+			// Follow the unison centre slowly. Exclude vibrato and pitch bends.
+			const centre = note.count > 1 ? note.sum / note.count : this.offset
+			this.correction += (0.38 * (centre - this.offset) - this.correction) * decay(0.32, dt)
+			const gesture = ready ? this.emphasis * (1 - clamp((this.noteAge - 0.035) / 0.11, 0, 1)) : 0
 
 			// Pitch is a mass on a spring: it overshoots a little, as throats do.
 			const stiff = this.age < 0.25 ? 26 : 34 * s.glide
@@ -392,16 +432,13 @@ export default function registerChoirProcessor(config) {
 				bloom *
 				Math.max(0.1, 1 + 0.25 * this.vibratoDrift.step())
 			const wave = Math.sin(this.vibrato) * depth
+			this.offset = scatter * (0.1 * who.tuning + 0.07 * slow)
 			const semitones =
 				this.pitch +
 				c.bend +
 				s.tune +
-				wave +
-				scatter *
-					(0.1 * who.tuning +
-						this.miss * Math.exp(-this.noteAge / 0.35) +
-						0.07 * slow +
-						0.03 * flutter)
+				wave + this.offset + this.correction +
+				scatter * (this.miss * Math.exp(-this.noteAge / 0.35) + 0.03 * flutter)
 			const hz = clamp(440 * 2 ** ((semitones - 69) / 12), 30, rate * 0.12)
 
 			// Breath. Pressure is counted in thresholds of this pitch [7]: 1 is the brink of sound.
@@ -415,11 +452,30 @@ export default function registerChoirProcessor(config) {
 					0.02,
 					1.15
 				) * swell
-			const wanted = singing && ready ? 1 + s.support * (0.08 + 4 * effort ** 1.9) : 0
+			// A rest belongs to one singer at a time on a held unison. A solo
+			// never disappears, even if the key is held indefinitely.
+			if (ready && singing && note.count > 1 && scatter > 0) {
+				this.reserve -= dt * (0.45 + 0.8 * effort)
+				if (this.reserve <= 0 && note.rest <= 0) {
+					this.inhale = 0.26 + 0.1 * who.prompt
+					note.rest = this.inhale + 0.25
+					this.reserve = 7 + 4 * who.prompt
+				}
+			}
+			this.inhale = Math.max(0, this.inhale - dt)
+			const breathing = this.inhale > 0 && note.count > 1 && this.held
+			// Open the folds and draw air inward after phonation has stopped.
+			// Smooth both edges before returning to positive pressure.
+			const intake = breathing && this.pressure < 0.3 && this.inhale > 0.045
+			this.draw += ((intake ? 1 : 0) - this.draw) * decay(0.012, dt)
+			// Scatter delays a change of target. Keep supporting the previous
+			// sound during the wait, including a delayed key release.
+			const wanted = !ready ? this.pressure :
+				singing && !breathing ? 1 + s.support * (0.08 + 4 * effort ** 1.9) : 0
 			const speed = singing
 				? s.attack * (0.75 + 0.5 * who.prompt)
 				: s.release * (0.75 + 0.5 * who.prompt)
-			const breathe = decay(speed / 2.2, dt)
+			const breathe = decay(breathing ? 0.043 : speed / 2.2, dt)
 			this.pressure += (wanted - this.pressure) * breathe
 			if (!singing) {
 				this.releaseAge += dt
@@ -428,7 +484,17 @@ export default function registerChoirProcessor(config) {
 			const lungs = Math.min(MOST, this.pressure * threshold * (1 + 0.03 * scatter * press))
 			// Amplitude of the folds grows as the root of the pressure beyond threshold.
 			const fold = voice.fold * (1 + 0.12 * Math.log2(Math.max(0.5, relative)))
-			const amplitude = 0.05 * voice.fold * Math.sqrt(over)
+			// Reduced supercritical Hopf oscillator in polar coordinates.
+			// The air kernel advances phase. Here negative damping above
+			// threshold sustains motion and cubic damping limits excursion.
+			// A small seed models turbulence at onset. Returning pressure
+			// opposes the opening movement, including during voiced glides.
+			const drive = this.pressure - 1 - 0.08 * this.v[SCALAR.load]
+			// Soft attacks still need to speak before a short note ends.
+			const growth = (drive - this.swing * this.swing) * 115 * dt / clamp(Math.abs(drive), 0.15, 1)
+			this.swing = clamp(this.swing * Math.exp(clamp(growth, -0.5, 0.5)), 0.01, 3)
+			const aspirate = this.onset === "H" ? gesture : 0
+			const amplitude = 0.05 * voice.fold * this.swing * (1 - 0.9 * aspirate)
 			// Low notes use the whole depth of the folds; high ones only their edges.
 			const chest = clamp(1 - (semitones - voice.passage) / 7, 0, 1)
 			const head = 1 - chest
@@ -448,14 +514,15 @@ export default function registerChoirProcessor(config) {
 			const glide = (k, to) => {
 				v[k + 1] = (to - v[k]) / n
 			}
+			v[SCALAR.irregularity] = scatter * (0.6 + 0.8 * who.prompt)
 			v[SCALAR.row] = Math.floor(x)
 			v[SCALAR.rowPart] = x - Math.floor(x)
 			v[SCALAR.head] = head
 			glide(SCALAR.amp, 2 * fold * amplitude)
 			// A chink at the back that never closes, wider in a breathy voice.
-			glide(SCALAR.leak, (0.004 + 0.014 * s.breathiness) * fold)
+			glide(SCALAR.leak, (0.004 + 0.014 * s.breathiness + 0.035 * aspirate + 0.085 * this.draw) * fold)
 			// Half the pressure of the lungs travels as a wave, topped up for what the lungs absorb.
-			glide(SCALAR.src, 0.5 * lungs * 1.8)
+			glide(SCALAR.src, 0.5 * lungs * 1.8 - 650 * this.draw)
 			v[SCALAR.inc] ||= hz / rate
 			glide(SCALAR.inc, hz / rate)
 			v[SCALAR.reynolds] = 2 / (fold * NU)
@@ -464,7 +531,10 @@ export default function registerChoirProcessor(config) {
 
 			// The mouth.
 			const seconds = this.age > 0.1 ? 0.09 : 0.05
-			this.vowel += (s.vowel - this.vowel) * decay(seconds, dt)
+			const startVowel = this.onset === "W" ? 0 : this.onset === "Y" ? 4 : s.vowel
+			const targetVowel = s.vowel + gesture * (startVowel - s.vowel)
+			this.vowel += (targetVowel - this.vowel) * decay(startVowel === s.vowel ? seconds : 0.031, dt)
+			this.lateral += ((this.onset === "L" ? gesture : 0) - this.lateral) * decay(0.015, dt)
 			this.hum += (s.hum - this.hum) * decay(0.07, dt)
 			if (ready && this.noteAge > s.consonantTime) {
 				this.closing = 0
@@ -474,7 +544,7 @@ export default function registerChoirProcessor(config) {
 			this.balance +=
 				(this.earBalance(this.vowel, this.pitch, this.hum) - this.balance) * decay(0.05, dt)
 			const moving =
-				Math.abs(s.vowel - this.vowel) > 0.004 ||
+				this.lateral > 0.001 || Math.abs(s.vowel - this.vowel) > 0.004 ||
 				Math.abs(s.ring - this.lastRing) > 0.004 ||
 				Math.abs(this.jaw - this.lastJaw) > 0.004
 			this.shapeAge++
@@ -579,8 +649,8 @@ export default function registerChoirProcessor(config) {
 			v[SCALAR.pinch] = loss(Math.min(port, noseAreas[1]))
 			v[SCALAR.gate] = (port - noseAreas[1]) / (port + noseAreas[1])
 
-			const shut = Math.max(this.hum, s.onset === "M" ? this.consonant : 0)
-			const tongue = s.onset === "N" ? this.consonant : 0
+			const shut = Math.max(this.hum, this.onset === "M" ? this.consonant : 0)
+			const tongue = this.onset === "N" ? this.consonant : 0.58 * this.lateral
 			for (let i = 0; i < n; i++) {
 				let d = open[i]
 				if (i >= n - 3) {
@@ -630,9 +700,13 @@ export default function registerChoirProcessor(config) {
 	const TRIM = [
 		["low", 330, 0.7, 6],
 		["bell", 1000, 0.8, -4.5],
-		["high", 3800, 0.7, 5]
+		["high", 3800, 0.7, 5],
+		// The one-dimensional tract omits upper-band wall and radiation
+		// losses. Match the roll-off above the measured vowel formants.
+		["high", 5700, 1, -17],
+		["high", 11000, 0.8, -14]
 	].map(([kind, hz, q, db]) => {
-		const w = (tau * hz) / rate
+		const w = tau * Math.min(0.45, hz / rate)
 		const cos = Math.cos(w)
 		const alpha = Math.sin(w) / (2 * q)
 		const a = 10 ** (db / 40)
@@ -713,7 +787,7 @@ export default function registerChoirProcessor(config) {
 			this.queue = []
 			this.turn = [0, 0, 0, 0]
 			this.at = 0
-			this.trims = [new Float64Array(6), new Float64Array(6)]
+			this.trims = [new Float64Array(TRIM.length * 2), new Float64Array(TRIM.length * 2)]
 			this.volume = this.settings.volume
 			this.quiet = Infinity
 			this.idle = true
@@ -776,7 +850,7 @@ export default function registerChoirProcessor(config) {
 		on(event) {
 			this.off(event, true)
 			const s = this.settings
-			const note = { ...event, pressure: 0 }
+			const note = { ...event, pressure: 0, count: 0, sum: 0, rest: 0 }
 			this.notes.push(note)
 			const fair = Math.max(1, Math.floor(MAX_SINGERS / this.notes.length))
 			const wanted = Math.min(s.singers, fair)
@@ -791,13 +865,14 @@ export default function registerChoirProcessor(config) {
 						!singer.held &&
 						!singer.kill &&
 						singer.releaseAge < 0.09 &&
+						singer.inhale <= 0 &&
 						singer.who.type === type &&
 						singer.note.channel === note.channel &&
-						Math.abs(singer.pitch - note.number) <= 12 &&
+						Math.abs(singer.pitch - note.number) <= 5 &&
+						(!near || Math.abs(singer.pitch - note.number) < Math.abs(near.pitch - note.number)) &&
 						singer.pressure > 1
 					) {
 						near = singer
-						break
 					}
 				}
 				if (near) {
@@ -964,6 +1039,16 @@ export default function registerChoirProcessor(config) {
 		chunk(n) {
 			const { air, settings: s } = this
 			let busy = false
+			for (const note of this.notes) {
+				note.sum = note.count = 0
+				note.rest -= n / rate
+			}
+			for (const singer of this.singers) {
+				if (singer.active && singer.held && !singer.kill && singer.age) {
+					singer.note.sum += singer.offset
+					singer.note.count++
+				}
+			}
 			for (const singer of this.singers) {
 				if (!singer.active) {
 					continue
@@ -982,7 +1067,7 @@ export default function registerChoirProcessor(config) {
 				busy = true
 				const c = this.channels[singer.note.channel]
 				singer.move(s, c, n)
-				if (!singer.held && singer.wait <= 0 && singer.pressure < 0.03) {
+				if (!singer.held && singer.wait <= 0 && singer.pressure < 0.03 && singer.draw < 0.001) {
 					singer.active = false
 					continue
 				}
@@ -1000,16 +1085,17 @@ export default function registerChoirProcessor(config) {
 				const { balance, loudness = balance } = singer
 				singer.loudness = balance
 				for (let side = 0; side < 2; side++) {
-					const { line, level } = singer.stage[side]
+					const { line, level, echoes } = singer.stage[side]
 					const gain = level * c.volume * LEVEL
-					air.place(
-						singer.at,
-						side,
-						this.at + line,
-						gain * fade * loudness,
-						(gain * (singer.fade * balance - fade * loudness)) / n,
-						n
-					)
+					const start = gain * fade * loudness
+					const slope = (gain * singer.fade * balance - start) / n
+					air.place(singer.at, side, this.at + line, start, slope, n)
+					if (s.reverb > 0) {
+						for (const echo of echoes) {
+							const send = echo.level * s.reverb
+							air.place(singer.at, side, this.at + echo.line, start * send, slope * send, n)
+						}
+					}
 				}
 			}
 			if (s.hall !== this.seconds) {

@@ -132,6 +132,13 @@ export function sing(p: usize, from: i32, to: i32): void {
 	let noseB = get(p, 41)
 	let lungAt = <i32>get(p, 42)
 	let seed = <u32>get(p, 43)
+	// One perturbation per glottal cycle. Smooth the area change through
+	// closure so a leaky glottis never jumps at the phase wrap.
+	let jitter = get(p, 44)
+	let shimmer = get(p, 45)
+	let target = get(p, 46)
+	let loadRatio = get(p, 47)
+	const irregularity = get(p, 31)
 
 	const share = 2 / (throatArea + mouthArea + port)
 	const last = (pairs - 1) << 2
@@ -154,8 +161,13 @@ export function sing(p: usize, from: i32, to: i32): void {
 
 		// The folds.
 		inc += dInc
-		phase += inc
-		if (phase >= 1) phase -= 1
+		phase += inc * (1 + jitter + 0.001 * loadRatio)
+		if (phase >= 1) {
+			phase -= 1
+			jitter = irregularity * 0.003 * (<f64>(seed & 65535) / 32768 - 1)
+			target = irregularity * 0.025 * (<f64>(seed >> 16) / 32768 - 1)
+		}
+		shimmer += 4 * inc * (target - shimmer)
 		amp += dAmp
 		leak += dLeak
 		src += dSrc
@@ -171,7 +183,7 @@ export function sing(p: usize, from: i32, to: i32): void {
 		const head =
 			(1 - rowPart) * (u * load<f32>(k + HEAD) + t * load<f32>(k + HEAD, 4)) +
 			rowPart * (u * load<f32>(k2 + HEAD) + t * load<f32>(k2 + HEAD, 4))
-		const opening = amp * (chest + mix * (head - chest)) + leak
+		const opening = amp * (1 + shimmer) * (chest + mix * (head - chest)) + leak
 
 		// The trachea ends in the lungs, 20 cm of air away, which send most of a wave back.
 		const back = <f64>load<f32>(p + LUNGS + (((lungAt - trachea) & 127) << 2))
@@ -179,6 +191,8 @@ export function sing(p: usize, from: i32, to: i32): void {
 		const below = src - 0.8 * lungLow
 		const above = <f64>load<f32>(p + BE)
 		const drive = below - above
+		// The returning supraglottal pressure loads the fold oscillator.
+		loadRatio += inc * (Math.max(-1, Math.min(1, above / (500 + Math.abs(src)))) - loadRatio)
 		const q = opening / entry
 		let flow = opening * jet * (Math.sqrt(q * q + root * Math.abs(drive)) - q)
 		if (drive < 0) flow = -flow
@@ -255,6 +269,10 @@ export function sing(p: usize, from: i32, to: i32): void {
 	set(p, 41, noseB)
 	set(p, 42, lungAt)
 	set(p, 43, seed)
+	set(p, 44, jitter)
+	set(p, 45, shimmer)
+	set(p, 46, target)
+	set(p, 47, loadRatio)
 }
 
 /** The stage: one ring of f32 per ear that singers sing into, each at their own distance. */

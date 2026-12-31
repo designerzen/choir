@@ -41,7 +41,9 @@ type Event = { type: string; number: number; time: number; velocity?: number; va
 
 afterAll(() => vi.unstubAllGlobals())
 
-function sing(events: Event[], seconds: number, patch = {}, rate = RATE): Float32Array {
+function sing(events: Event[], seconds: number, patch = {}, rate = RATE,
+	inspect?: (node: any, time: number) => void
+): Float32Array {
 	let Processor: any
 	vi.stubGlobal("sampleRate", rate)
 	vi.stubGlobal("currentTime", 0)
@@ -67,6 +69,7 @@ function sing(events: Event[], seconds: number, patch = {}, rate = RATE): Float3
 	for (let i = 0; i < blocks; i++) {
 		vi.stubGlobal("currentTime", (i * 128) / rate)
 		node.process([], [[left.subarray(i * 128, (i + 1) * 128), right]])
+		inspect?.(node, (i * 128) / rate)
 	}
 	return left
 }
@@ -248,5 +251,78 @@ describe("choir processor", () => {
 		expect(node.process([], [out])).toBe(true)
 		node.port.onmessage({ data: { type: "destroy" } })
 		expect(node.process([], [out])).toBe(false)
+	})
+})
+
+describe("ensemble phrasing and source", () => {
+	const note = { type: "on", number: 55, time: 0 }
+
+	it("keeps breath support during scattered legato and follows the nearest line", () => {
+		let watched = 0
+		let minimum = Infinity
+		const events = [
+			note, { ...note, number: 59 },
+			{ type: "off", number: 55, time: 1 },
+			{ type: "off", number: 59, time: 1 },
+			{ ...note, time: 1, number: 60 },
+			{ ...note, time: 1, number: 56 }
+		]
+		sing(events, 1.2, { ensemble: "Tenors", singers: 4, scatter: 1 }, RATE, (node, time) => {
+			if (time < 1 || time > 1.06) return
+			for (const s of node.singers) {
+				if (s.active && s.wait > 0) {
+					expect(Math.abs(s.pitch - s.note.number)).toBeLessThan(1.1)
+					minimum = Math.min(minimum, s.pressure)
+					watched++
+				}
+			}
+		})
+		expect(watched).toBeGreaterThan(0)
+		expect(minimum).toBeGreaterThan(1.5)
+	})
+
+	it("staggers actual inward breaths without silencing the whole unison", () => {
+		const rested = new Set()
+		let overlap = 0
+		let adapting = false
+		const x = sing([note], 12, { scatter: 1, singers: 4 }, RATE, (node) => {
+			let count = 0
+			for (const s of node.singers) {
+				if (s.active && s.v[7] < 0) {
+					rested.add(s)
+					count++
+				}
+				if (Math.abs(s.correction) > 0.005) adapting = true
+			}
+			overlap = Math.max(overlap, count)
+		})
+		expect(rested.size).toBe(4)
+		expect(overlap).toBe(1)
+		expect(adapting).toBe(true)
+		for (let i = RATE; i < 12 * RATE; i += RATE / 4) {
+			expect(rms(x.subarray(i, i + RATE / 4))).toBeGreaterThan(1e-3)
+		}
+	}, 15000)
+
+	it.each(["L", "H", "W", "Y"])("articulates %s before settling on the vowel", (onset) => {
+		const a = sing([note], 1)
+		const b = sing([note], 1, { onset })
+		const difference = b.map((v, i) => v - a[i])
+		expect(rms(difference.slice(0, RATE / 5))).toBeGreaterThan(1e-4)
+		expect(rms(b.slice(-RATE / 4)) / rms(a.slice(-RATE / 4))).toBeCloseTo(1, 1)
+	})
+
+	it("limits high-frequency spikes from fold contact", () => {
+		const x = held(60, { ensemble: "Tenors", singers: 8, scatter: 1, vibrato: 0.14 })
+		const corners = x.slice(2).map((v, i) => v - 2 * x[i + 1] + x[i])
+		expect(peak(corners) / rms(x)).toBeLessThan(1.5)
+	})
+
+	it("reflects each singer after the direct wave, only with the room enabled", () => {
+		const difference = sing([note], 0.2, { reverb: 0.6 })
+		const dry = sing([note], 0.2)
+		const residual = difference.map((v, i) => v - dry[i])
+		expect(peak(residual.slice(0, 0.01 * RATE))).toBeLessThan(1e-6)
+		expect(rms(residual.slice(0.05 * RATE, 0.08 * RATE))).toBeGreaterThan(1e-6)
 	})
 })

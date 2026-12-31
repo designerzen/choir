@@ -1,5 +1,6 @@
 import {
 	CHOIR_NOSE,
+	CHOIR_ONSETS,
 	CHOIR_VOICES,
 	CHOIR_VOWELS,
 	ChoirEngine,
@@ -144,7 +145,7 @@ document.getElementById("sweep-vowels")!.addEventListener("click", async () => {
 document.getElementById("test-onsets")!.addEventListener("click", async () => {
 	const { engine: eng, context: ctx } = await ensureLabEngine()
 	eng.allNotesOff()
-	for (const onset of ["Open", "M", "N"] as const) {
+	for (const onset of CHOIR_ONSETS) {
 		eng.configure({ ensemble: "Mixed", singers: 6, vowel: 50, hum: 0, onset, reverb: 25 })
 		const t = ctx.currentTime + 0.03
 		for (const n of [48, 55, 64, 72]) {

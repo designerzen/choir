@@ -1,3 +1,4 @@
+import { profiles } from "./profiles.ts"
 import { CHOIR_NOSE, CHOIR_VOICES, CHOIR_VOWELS } from "./voices.ts"
 
 /** Who sings. Mixed, Women and Men give each note to the section whose range it falls in. */
@@ -12,8 +13,8 @@ export const CHOIR_ENSEMBLES = [
 ] as const
 export type ChoirEnsemble = (typeof CHOIR_ENSEMBLES)[number]
 
-/** How a note begins: on the vowel, or on closed lips or tongue with the voice in the nose. */
-export const CHOIR_ONSETS = ["Open", "M", "N"] as const
+/** Initial vowel, nasal, lateral, aspirate or glide before the selected vowel. */
+export const CHOIR_ONSETS = ["Open", "M", "N", "L", "H", "W", "Y"] as const
 export type ChoirOnset = (typeof CHOIR_ONSETS)[number]
 
 export { CHOIR_VOWELS }
@@ -275,6 +276,7 @@ export function matchChoirVowel(vowelPercent: number): string | undefined {
 export const choirProcessorConfig = (name: string) => ({
 	name,
 	voices: CHOIR_VOICES,
+	profiles,
 	nose: CHOIR_NOSE,
 	vowels: CHOIR_VOWELS.length,
 	seed: 1729
