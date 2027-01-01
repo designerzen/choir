@@ -248,7 +248,7 @@ export default function registerChoirProcessor(config) {
 			this.waves = new Float32Array(buffer, this.at, air.scalars.value / 4)
 			this.joints = this.waves.subarray(4 * PAIRS, 6 * PAIRS)
 			this.losses = this.waves.subarray(6 * PAIRS, 7 * PAIRS)
-			this.v = new Float64Array(buffer, this.at + air.scalars.value, 64)
+			this.v = new Float64Array(buffer, this.at + air.scalars.value, 72)
 			this.v[43] = ((random() * 2147483647) | 1) >>> 0
 			this.area = new Float64Array(SECTIONS + 2)
 			this.open = new Float64Array(SECTIONS)
@@ -259,7 +259,7 @@ export default function registerChoirProcessor(config) {
 			this.rateDrift = new Drift(0.5)
 			this.press = new Drift(0.3)
 			this.mouth = new Drift(0.45)
-			this.bands = new Float64Array(3)
+			this.bands = new Float64Array(5)
 			this.active = false
 			this.speaking = true
 			this.fade = 1
@@ -293,9 +293,11 @@ export default function registerChoirProcessor(config) {
 			this.v.fill(0, 32, 43)
 			this.v.fill(0, 44)
 			this.v[56] = 115 / rate
-			this.v.fill(1, 57, 60)
-			this.v[62] = 1 - Math.exp((-tau * 700) / rate)
-			this.v[63] = 1 - Math.exp((-tau * 2400) / rate)
+			this.v.fill(1, 57, 62)
+			this.v[66] = 1 - Math.exp((-tau * 700) / rate)
+			this.v[67] = 1 - Math.exp((-tau * 1400) / rate)
+			this.v[68] = 1 - Math.exp((-tau * 2400) / rate)
+			this.v[69] = 1 - Math.exp((-tau * 4000) / rate)
 			this.eqAge = 1
 			this.wasHybrid = false
 			this.velum = this.velumPull = 0
@@ -323,14 +325,13 @@ export default function registerChoirProcessor(config) {
 			return 10 ** ((4 * hum - 0.9 * level) / 20)
 		}
 		// Residual network fitted to VocalSet. Interpolate the one-hot
-		// vowel inputs, then infer three gains at the slower muscle rate.
-		colour(mode, dt) {
+		// vowel inputs, then infer five gains at the slower muscle rate.
+		colour(mode, dt, effort) {
 			this.eqAge += dt
 			if (this.eqAge < 0.012) return
 			const step = decay(0.04, this.eqAge)
 			this.eqAge = 0
-			this.wasHybrid =
-				mode === "Hybrid" || this.v[57] !== 1 || this.v[58] !== 1 || this.v[59] !== 1
+			this.wasHybrid = mode === "Hybrid"
 			const w = config.weights
 			const gains = this.bands
 			gains.fill(0)
@@ -338,22 +339,25 @@ export default function registerChoirProcessor(config) {
 				const vowel = clamp(this.vowel, 0, 3.9999)
 				const i = Math.floor(vowel)
 				const pitch = clamp((this.pitch - 60) / 18, -1, 1)
-				for (let k = 0; k < 8; k++) {
-					const j = (4 + i) * 8 + k
+				const dynamic = clamp((effort - 0.7) / 0.3, -1, 1)
+				for (let k = 0; k < 16; k++) {
+					const j = (4 + i) * 16 + k
 					const h = Math.tanh(
-						w[this.who.type * 8 + k] +
+						w[this.who.type * 16 + k] +
 							w[j] +
-							(vowel - i) * (w[j + 8] - w[j]) +
-							pitch * w[72 + k] +
-							w[80 + k]
+							(vowel - i) * (w[j + 16] - w[j]) +
+							pitch * w[144 + k] +
+							dynamic * w[160 + k] +
+							w[176 + k]
 					)
-					for (let b = 0; b < 3; b++) gains[b] += h * w[88 + 3 * k + b]
+					for (let b = 0; b < 5; b++) gains[b] += h * w[192 + 5 * k + b]
 				}
 			}
-			for (let b = 0; b < 3; b++) {
-				const gain = 10 ** (clamp(gains[b], -6, 6) / 20)
+			for (let b = 0; b < 5; b++) {
+				const gain = 10 ** (0.4 * Math.tanh(gains[b]))
 				this.v[57 + b] += (gain - this.v[57 + b]) * step
 				if (Math.abs(this.v[57 + b] - gain) < 1e-5) this.v[57 + b] = gain
+				else this.wasHybrid = true
 			}
 		}
 		start(who, note, delay, s) {
@@ -378,7 +382,9 @@ export default function registerChoirProcessor(config) {
 			this.v[48] = this.v[50] = 0.012 * Math.sin(angle)
 			this.v[49] = this.v[51] = 0.012 * Math.cos(angle)
 			this.vibrato = random() * Math.PI
-			this.traceTime = who.prompt * 48
+			this.traceTime = (1 + this.vibrato / Math.PI) * 16
+			this.take = Math.floor((0.5 + 0.5 * angle / Math.PI) * (who.gesture?.bank.length ?? 1))
+			this.previousTake = this.take
 			this.travel = 0
 			this.fatigue = 0
 			// Some singers start sharp, others scoop into the pitch.
@@ -441,22 +447,32 @@ export default function registerChoirProcessor(config) {
 				intensity = 0,
 				colour = 0
 			if (learned) {
-				// Resample short measured trajectories. A periodic crossfade
-				// avoids a seam and the slow rate variation prevents phase lock.
+				// Carry all three controls together. Blend the outgoing seven
+				// frames into a different take without restarting on slurs.
+				const bank = learned.bank
 				this.traceTime +=
 					((dt * 44100) / 1024) *
 					s.vibratoRate *
-					(who.vibratoRate / learned.rate) *
+					(who.vibratoRate / bank[this.take].rate) *
 					(1 + 0.05 * this.rateDrift.y)
-				const pos = this.traceTime % 40
+				if (this.traceTime >= 40) {
+					this.traceTime -= 40
+					this.previousTake = this.take
+					const skip = 1 + Math.floor((0.5 + 0.5 * random()) * (bank.length - 1))
+					this.take = (this.take + skip) % bank.length
+				}
+				const pos = this.traceTime
 				const i = Math.floor(pos)
 				const f = pos - i
+				const u = Math.min(1, pos / 7)
+				const blend = 1 - u * u * (3 - 2 * u)
 				for (let k = 0; k < 3; k++) {
-					const row = learned.traces[k]
+					const row = bank[this.take].traces[k]
 					let z = row[i] + f * (row[i + 1] - row[i])
-					if (i < 7) {
-						const end = row[i + 40] + f * (row[i + 41] - row[i + 40])
-						z += (end - z) * (1 - pos / 7)
+					if (i < 7 && this.previousTake !== this.take) {
+						const tail = bank[this.previousTake].traces[k]
+						const end = tail[i + 40] + f * (tail[i + 41] - tail[i + 40])
+						z += (end - z) * blend
 					}
 					if (k === 0) pulse = z / 40
 					if (k === 1) intensity = z / 40
@@ -502,15 +518,39 @@ export default function registerChoirProcessor(config) {
 				who.vibratoDepth *
 				bloom *
 				Math.max(0.1, 1 + 0.25 * this.vibratoDrift.step())
+			// Measured edges run inward from the first/last voiced frame.
+			// Taper into the sustained sound and keep live releases causal.
+			let inflection = 0
+			let shading = 0
+			if (learned && ready) {
+				for (let side = 0; side < 2; side++) {
+					const age = side === 0
+						? this.age
+						: singing
+							? 0.22 - 0.15 * (note.prepare ?? 0)
+							: 0.07 * Math.max(0, 1 - this.releaseAge / s.release)
+					const frame = age * (44100 / 512)
+					if (frame >= 19) continue
+					const j = Math.floor(frame)
+					const f = frame - j
+					const weight = 1 - frame / 19
+					const pitch = learned.edges[side][0]
+					const level = learned.edges[side][1]
+					inflection += weight * (pitch[j] + f * (pitch[j + 1] - pitch[j]))
+					shading += weight * (level[j] + f * (level[j + 1] - level[j]))
+				}
+			}
+			const transition = learned ? Math.min(1, Math.abs(this.speed) / 35) : 0
 			const wave =
-				(learned ? 0.33 * Math.sin(this.vibrato) + 0.54 * pulse : Math.sin(this.vibrato)) *
+				(learned ? 0.16 * Math.sin(this.vibrato) + 0.63 * pulse : Math.sin(this.vibrato)) *
 				depth
 			this.offset = scatter * (0.1 * who.tuning + 0.07 * slow)
 			const semitones =
 				this.pitch +
 				c.bend +
 				s.tune +
-				wave +
+				wave * (1 - 0.55 * transition) +
+				Math.min(1, scatter) * 0.006 * inflection +
 				this.offset +
 				this.correction +
 				scatter * (this.miss * Math.exp(-this.noteAge / 0.35) + 0.03 * flutter)
@@ -525,7 +565,9 @@ export default function registerChoirProcessor(config) {
 				c.breath *
 				(1 +
 					scatter *
-						(0.028 * intensity -
+						(0.028 * intensity +
+							0.012 * clamp(shading, -15, 5) -
+							0.065 * transition -
 							0.025 * this.fatigue -
 							0.08 * (note.prepare ?? 0) +
 							(note.count > 1 ? 0.045 * note.swell : 0)))
@@ -560,7 +602,7 @@ export default function registerChoirProcessor(config) {
 					: 0
 			const speed = singing
 				? s.attack * (0.75 + 0.5 * who.prompt)
-				: s.release * (0.75 + 0.5 * who.prompt)
+				: s.release * (0.75 + 0.5 * who.prompt) * (1 + scatter * 0.009 * clamp(shading, -15, 5))
 			const breathe = decay(breathing ? 0.043 : speed / 2.2, dt)
 			this.pressure += (wanted - this.pressure) * breathe
 			if (!singing) {
@@ -626,7 +668,7 @@ export default function registerChoirProcessor(config) {
 			)
 			this.vowel +=
 				(targetVowel - this.vowel) * decay(startVowel === nucleus ? seconds : 0.031, dt)
-			if (s.mode === "Hybrid" || this.wasHybrid) this.colour(s.mode, dt)
+			if (s.mode === "Hybrid" || this.wasHybrid) this.colour(s.mode, dt, effort)
 			this.lateral += ((this.onset === "L" ? gesture : 0) - this.lateral) * decay(0.015, dt)
 			this.hum += (s.hum - this.hum) * decay(0.07, dt)
 			if (
@@ -888,7 +930,10 @@ export default function registerChoirProcessor(config) {
 			this.queue = []
 			this.phrases = Array.from({ length: 16 }, () => ({ time: -Infinity, index: -1 }))
 			this.bass = new Float64Array(16)
-			this.clock = 0
+			this.phraseTime = 0
+			this.phraseStart = 0
+			this.phraseEnd = 0.8
+			this.phraseDuration = 1.6
 			this.at = 0
 			this.trims = [new Float64Array(TRIM.length * 2), new Float64Array(TRIM.length * 2)]
 			this.volume = this.settings.volume
@@ -1175,7 +1220,15 @@ export default function registerChoirProcessor(config) {
 		chunk(n) {
 			const { air, settings: s } = this
 			let busy = false
-			this.clock += n / rate
+			this.phraseTime += n / rate
+			if (this.phraseTime >= this.phraseDuration) {
+				this.phraseTime -= this.phraseDuration
+				this.phraseDuration = 1.7 + 0.7 * random()
+				this.phraseStart = this.phraseEnd
+				this.phraseEnd = random()
+			}
+			const t = this.phraseTime / this.phraseDuration
+			const phrase = this.phraseStart + (this.phraseEnd - this.phraseStart) * t * t * (3 - 2 * t)
 			this.bass.fill(128)
 			for (const note of this.notes) {
 				this.bass[note.channel] = Math.min(this.bass[note.channel], note.number)
@@ -1185,7 +1238,7 @@ export default function registerChoirProcessor(config) {
 				const interval = (note.number - this.bass[note.channel]) % 12
 				// Lean partway towards pure thirds, fifths and sixths.
 				note.harmony = tuning[interval]
-				note.swell = Math.sin(this.clock * 0.93 + note.channel)
+				note.swell = phrase
 				note.prepare = 0
 				note.rest -= n / rate
 			}

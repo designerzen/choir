@@ -33,7 +33,7 @@ const LUNGS = NFE + 4 * G
 const OUT = LUNGS + 512
 const S = OUT + 128
 export const scalars: i32 = S
-export const size: i32 = S + 64 * 8
+export const size: i32 = S + 72 * 8
 
 const C: f64 = 35000
 const RHO: f64 = 0.00114
@@ -162,13 +162,10 @@ export function sing(p: usize, from: i32, to: i32): void {
 	const damping = 1.2 - 0.45 * mix
 	const stiffness = 3.2 + 0.8 * mix
 	const relaxation = get(p, 56)
-	const bass = get(p, 57),
-		middle = get(p, 58),
-		treble = get(p, 59)
-	let low = get(p, 60),
-		body = get(p, 61)
-	const lowPole = get(p, 62),
-		highPole = get(p, 63)
+	const bass = get(p, 57), warmth = get(p, 58), middle = get(p, 59),
+		ring = get(p, 60), airGain = get(p, 61)
+	let low = get(p, 62), body = get(p, 63), core = get(p, 64), presence = get(p, 65)
+	const pole1 = get(p, 66), pole2 = get(p, 67), pole3 = get(p, 68), pole4 = get(p, 69)
 
 	// Evaluate frequency at the midpoint of this short ramp. Integrating
 	// a linear ramp this way preserves phase across the full slice.
@@ -300,9 +297,12 @@ export function sing(p: usize, from: i32, to: i32): void {
 			sound += (a + b) * nostrilGain
 		}
 		// Complementary bands sum exactly to the unmodified signal at unity.
-		low += lowPole * (sound - low)
-		body += highPole * (sound - body)
-		sound = bass * low + middle * (body - low) + treble * (sound - body)
+		low += pole1 * (sound - low)
+		body += pole2 * (sound - body)
+		core += pole3 * (sound - core)
+		presence += pole4 * (sound - presence)
+		sound = bass * low + warmth * (body - low) + middle * (core - body)
+			+ ring * (presence - core) + airGain * (sound - presence)
 		store<f32>(p + OUT + (i << 2), <f32>sound)
 	}
 
@@ -314,8 +314,10 @@ export function sing(p: usize, from: i32, to: i32): void {
 	set(p, 53, b)
 	set(p, 54, c)
 	set(p, 55, d)
-	set(p, 60, low)
-	set(p, 61, body)
+	set(p, 62, low)
+	set(p, 63, body)
+	set(p, 64, core)
+	set(p, 65, presence)
 	set(p, 1, inc)
 	set(p, 3, amp)
 	set(p, 5, leak)

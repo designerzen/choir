@@ -348,6 +348,45 @@ describe("solo models and conducting", () => {
 		}
 	})
 
+	it("adapts Hybrid timbre to dynamics and leaves Organic unfiltered", () => {
+		function gains(mode: string, velocity: number) {
+			let result: number[] = []
+			sing([{ type: "on", number: 58, time: 0, velocity }], 0.6,
+				{ mode, ensemble: "Tenors" }, RATE, (node) => {
+					result = Array.from(node.singers[0].v.slice(57, 62))
+				})
+			return result
+		}
+		expect(gains("Organic", 0.7)).toEqual([1, 1, 1, 1, 1])
+		const soft = gains("Hybrid", 0.4)
+		const loud = gains("Hybrid", 1)
+		expect([...soft, ...loud].every(x => x > 0.39 && x < 2.52)).toBe(true)
+		expect(Math.max(...soft.map((x, i) => Math.abs(x - loud[i])))).toBeGreaterThan(0.05)
+	})
+
+	it.each(["Organic", "Hybrid"])("varies held vowels without repeating the same take in %s", (mode) => {
+		let changes = 0
+		let last = -1
+		const audio = sing(
+			[{ type: "on", number: 55, time: 0 }, { type: "off", number: 55, time: 4 }],
+			4.5,
+			{ mode, scatter: 1, vibrato: 0.25, vibratoRate: 1.5 },
+			RATE,
+			(node) => {
+				const singer = node.singers[0]
+				if (!singer.held) return
+				if (last >= 0 && singer.traceTime < last) {
+					expect(singer.take).not.toBe(singer.previousTake)
+					changes++
+				}
+				last = singer.traceTime
+			}
+		)
+		expect(changes).toBeGreaterThan(2)
+		expect(rms(audio)).toBeGreaterThan(0)
+		expect(audio.every(Number.isFinite)).toBe(true)
+	})
+
 	it("keeps a singer between detached notes and lets the upper folds lag", () => {
 		const identities = new Set()
 		let lag = 0,

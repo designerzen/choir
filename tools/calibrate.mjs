@@ -35,18 +35,20 @@ function render(options, events, seconds) {
 	return { L }
 }
 fs.mkdirSync(process.argv[2], { recursive: true })
-for (const [type, ensemble] of ["Sopranos", "Altos", "Tenors", "Basses"].entries()) {
-	for (let vowel = 0; vowel < 5; vowel++)
-		for (let i = -2; i <= 2; i++) {
-			const number = [72, 66, 58, 50][type] + i * 3
-			const { L } = render(
-				{ ensemble, singers: 1, scatter: 0, vibrato: 0, reverb: 0, vowel, volume: 0.15 },
-				[{ type: "on", number, time: 0 }],
-				0.72
-			)
-			fs.writeFileSync(
-				path.join(process.argv[2], "train-" + type + "-" + vowel + "-" + number + ".raw"),
-				Buffer.from(L.slice(-16384).buffer)
-			)
-		}
+for (const velocity of [0.4, 0.7, 1]) {
+	for (const [type, ensemble] of ["Sopranos", "Altos", "Tenors", "Basses"].entries()) {
+		for (let vowel = 0; vowel < 5; vowel++)
+			for (let i = -2; i <= 2; i++) {
+				const number = [72, 66, 58, 50][type] + i * 3
+				const { L } = render(
+					{ ensemble, singers: 1, scatter: 0, vibrato: 0, reverb: 0, vowel, volume: 0.15 },
+					[{ type: "on", number, velocity, time: 0 }],
+					0.72
+				)
+				fs.writeFileSync(
+					path.join(process.argv[2], "train-" + type + "-" + vowel + "-" + number + "-" + Math.round(velocity * 10) + ".raw"),
+					Buffer.from(L.slice(-16384).buffer)
+				)
+			}
+	}
 }

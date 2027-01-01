@@ -48,4 +48,6 @@ pnpm build:wasm
 ## License & Attribution
 
 - Code: **AGPL-3.0-or-later** ([LICENSE](./LICENSE)).
+- Hybrid is the default for new voices. A 16-unit neural network predicts five smoothed spectral gains from section, vowel, pitch and vocal effort. The physical model generates the sound. Organic bypasses this filter. Existing mode selections still apply.
+- Organic and Hybrid draw on eight sustained vowel passages per singer from VocalSet. Pitch, level and spectral tilt move together across each passage. The engine crossfades between passages, carries the motion through legato changes and shapes attacks and releases from measured contours. The package contains control data only for these performances.
 - Tract anatomy tables in `src/voices.ts` are fitted to **VocalSet** (Wilkins et al., ISMIR 2018, CC BY 4.0). See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).

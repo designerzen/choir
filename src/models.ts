@@ -183,7 +183,7 @@ export interface ChoirSettings {
 }
 
 export const CHOIR_DEFAULTS: ChoirSettings = {
-	mode: "Organic",
+	mode: "Hybrid",
 	phrase: "Off",
 	ensemble: CHOIR_ENSEMBLES[0],
 	onset: CHOIR_ONSETS[0],
