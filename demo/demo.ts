@@ -423,6 +423,10 @@ const KEY_MAP: Record<string, number> = {
 	i: 72
 }
 window.addEventListener("keydown", (e) => {
+	if (e.key === "Escape") {
+		stopAll()
+		return
+	}
 	if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
 	const note = KEY_MAP[e.key.toLowerCase()]
 	if (note !== undefined) void playNote(note)
@@ -446,6 +450,14 @@ for (const song of CHOIR_SONGS) {
 
 let songTimers: number[] = []
 let songActiveNotes = new Set<number>()
+let songPlaying = false
+
+function setTransportPlaying(playing: boolean): void {
+	songPlaying = playing
+	playSongBtn.innerHTML = playing ? "&#9632; Stop" : "&#9654; Play"
+	playSongBtn.classList.toggle("primary", !playing)
+	playSongBtn.classList.toggle("danger", playing)
+}
 
 function stopSong(): void {
 	for (const id of songTimers) window.clearTimeout(id)
@@ -455,7 +467,15 @@ function stopSong(): void {
 		engine?.noteOff(note, 14)
 	}
 	songActiveNotes.clear()
-	playSongBtn.textContent = "Play Song"
+	setTransportPlaying(false)
+}
+
+function stopAll(): void {
+	stopSong()
+	chordHeld = false
+	holdBtn.classList.remove("active")
+	for (const n of [...activeNotes]) setActive(n, false)
+	engine?.allNotesOff()
 }
 
 async function playSong(song: ChoirSong): Promise<void> {
@@ -470,7 +490,7 @@ async function playSong(song: ChoirSong): Promise<void> {
 			...(song.phrase ? { phrase: song.phrase } : {})
 		})
 	}
-	playSongBtn.textContent = "Playing…"
+	setTransportPlaying(true)
 	const beatMs = (60 / song.bpm) * 1000
 	let offsetMs = 40
 
@@ -497,12 +517,16 @@ async function playSong(song: ChoirSong): Promise<void> {
 
 	const doneTimer = window.setTimeout(() => {
 		songTimers = []
-		playSongBtn.textContent = "Play Song"
+		setTransportPlaying(false)
 	}, offsetMs + 60)
 	songTimers.push(doneTimer)
 }
 
 playSongBtn.addEventListener("click", () => {
+	if (songPlaying || chordHeld) {
+		stopAll()
+		return
+	}
 	const song = CHOIR_SONGS.find((s) => s.id === songSelect.value) ?? CHOIR_SONGS[0]
 	void playSong(song)
 })
@@ -524,14 +548,6 @@ holdBtn.addEventListener("click", async () => {
 			eng.noteOff(n, 0)
 		}
 	}
-})
-
-document.getElementById("panic-btn")!.addEventListener("click", () => {
-	stopSong()
-	chordHeld = false
-	holdBtn.classList.remove("active")
-	for (const n of [...activeNotes]) setActive(n, false)
-	engine?.allNotesOff()
 })
 
 // Web MIDI

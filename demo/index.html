@@ -28,55 +28,66 @@
 			</header>
 
 			<main>
-				<div class="panel">
-					<div class="toolbar song-toolbar">
-						<label class="song-label" for="song-select">Song</label>
-						<select id="song-select" class="song-select" aria-label="Choose a song to audition"></select>
-						<button type="button" class="action-btn primary" id="play-song-btn">
-							Play Song
-						</button>
-						<label class="song-check">
-							<input type="checkbox" id="apply-song-style" checked />
-							Apply song style
-						</label>
-						<button type="button" class="action-btn" id="hold-chord-btn">
-							Toggle Hold Chord
-						</button>
-						<button type="button" class="action-btn danger" id="panic-btn">
-							Stop / Panic
-						</button>
+				<div class="panel studio-panel">
+					<div class="transport-bar">
+						<div class="transport-song">
+							<select
+								id="song-select"
+								class="song-select"
+								aria-label="Choose a song to audition"
+							></select>
+							<button type="button" class="action-btn primary transport-play" id="play-song-btn">
+								&#9654; Play
+							</button>
+						</div>
+						<div class="transport-extras">
+							<label class="song-check" title="Apply the song's recommended vocal style and syllables">
+								<input type="checkbox" id="apply-song-style" checked />
+								Match style
+							</label>
+							<button type="button" class="action-btn" id="hold-chord-btn">
+								Hold Chord
+							</button>
+						</div>
 					</div>
 
 					<div class="scope-panel">
-						<canvas id="scope" width="1160" height="150"></canvas>
+						<canvas id="scope" width="1160" height="136"></canvas>
 					</div>
 
-					<div class="toolbar"><strong>Engine</strong><div class="pill-group" id="mode-pills"></div></div>
-					<div class="toolbar"><strong>Syllables</strong><div class="pill-group" id="phrase-pills"></div></div>
-					<p class="hint">Each chord advances one syllable. Choose Off to control the vowel and onset directly.</p>
-					<div class="toolbar">
-						<strong style="font-size: 12px; color: var(--muted)">Style:</strong>
-						<div class="pill-group" id="style-pills"></div>
-					</div>
-					<div class="toolbar">
-						<strong style="font-size: 12px; color: var(--muted)">Ensemble:</strong>
-						<div class="pill-group" id="ensemble-pills"></div>
-					</div>
-					<div class="toolbar">
-						<strong style="font-size: 12px; color: var(--muted)">Vowel:</strong>
-						<div class="pill-group" id="vowel-pills"></div>
-						<strong style="font-size: 12px; color: var(--muted); margin-left: 12px">
-							Onset:
-						</strong>
-						<div class="pill-group" id="onset-pills"></div>
+					<div class="selector-rows">
+						<div class="selector-row">
+							<span class="selector-label">Engine</span>
+							<div class="pill-group" id="mode-pills"></div>
+						</div>
+						<div class="selector-row">
+							<span class="selector-label">Style</span>
+							<div class="pill-group" id="style-pills"></div>
+						</div>
+						<div class="selector-row">
+							<span class="selector-label">Ensemble</span>
+							<div class="pill-group" id="ensemble-pills"></div>
+						</div>
+						<div class="selector-row">
+							<span class="selector-label">Vowel</span>
+							<div class="pill-group" id="vowel-pills"></div>
+						</div>
+						<div class="selector-row">
+							<span class="selector-label">Onset</span>
+							<div class="pill-group" id="onset-pills"></div>
+						</div>
+						<div class="selector-row">
+							<span class="selector-label">Syllables</span>
+							<div class="pill-group" id="phrase-pills"></div>
+						</div>
 					</div>
 
 					<div class="keyboard-wrap">
 						<div class="keyboard" id="keyboard" role="group" aria-label="Playable keyboard"></div>
 					</div>
 					<p class="hint">
-						Click/drag keys, use computer keys <code>Z–M</code> / <code>Q–U</code>, or
-						connect a MIDI controller (CC1 vibrato, CC2/CC11 breath, CC64 sustain).
+						Play with mouse, keys <code>Z–M</code> / <code>Q–U</code>, or MIDI &middot;
+						Press <code>Esc</code> to silence.
 					</p>
 				</div>
 
