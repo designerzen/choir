@@ -8,6 +8,14 @@ The vocal tract diameter tables in `src/voices.ts` were fitted to sung vowel spe
 - **Source:** https://zenodo.org/records/1442513
 - **License:** Creative Commons Attribution 4.0 International (CC BY 4.0) — https://creativecommons.org/licenses/by/4.0/
 
+## Choral Singing Dataset (CSD)
+
+The 8-band Hybrid neural timbre correction weights in `src/performance.ts` were trained against real polyphonic SATB choral spectra derived from the **Choral Singing Dataset** (no audio samples or recordings are redistributed in this repository).
+
+- **Citation:** Helena Cuesta, Emilia Gómez, Agustín Martorell, and Felipe Loáiciga, *"Analysis of Intonation in Unison Choir Singing"*, ICMPC 2018 / Music Technology Group, Universitat Pompeu Fabra.
+- **Source:** https://zenodo.org/records/2649950
+- **License:** Creative Commons Attribution 4.0 International (CC BY 4.0) — https://creativecommons.org/licenses/by/4.0/
+
 ## Academic Acoustic Sources
 
 - **Story (2008):** Comparison of MRI-based vocal tract area functions, *JASA* 123:327.

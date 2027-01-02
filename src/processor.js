@@ -259,7 +259,7 @@ export default function registerChoirProcessor(config) {
 			this.rateDrift = new Drift(0.5)
 			this.press = new Drift(0.3)
 			this.mouth = new Drift(0.45)
-			this.bands = new Float64Array(5)
+			this.bands = new Float64Array(8)
 			this.active = false
 			this.speaking = true
 			this.fade = 1
@@ -293,11 +293,9 @@ export default function registerChoirProcessor(config) {
 			this.v.fill(0, 32, 43)
 			this.v.fill(0, 44)
 			this.v[56] = 115 / rate
-			this.v.fill(1, 57, 62)
-			this.v[66] = 1 - Math.exp((-tau * 700) / rate)
-			this.v[67] = 1 - Math.exp((-tau * 1400) / rate)
-			this.v[68] = 1 - Math.exp((-tau * 2400) / rate)
-			this.v[69] = 1 - Math.exp((-tau * 4000) / rate)
+			this.v.fill(1, 57, 65)
+			const cuts = [350, 700, 1100, 1600, 2300, 3200, 4800]
+			for (let c = 0; c < 7; c++) this.v[72 + c] = 1 - Math.exp((-tau * cuts[c]) / rate)
 			this.eqAge = 1
 			this.wasHybrid = false
 			this.velum = this.velumPull = 0
@@ -350,10 +348,10 @@ export default function registerChoirProcessor(config) {
 							dynamic * w[160 + k] +
 							w[176 + k]
 					)
-					for (let b = 0; b < 5; b++) gains[b] += h * w[192 + 5 * k + b]
+					for (let b = 0; b < 8; b++) gains[b] += h * w[192 + 8 * k + b]
 				}
 			}
-			for (let b = 0; b < 5; b++) {
+			for (let b = 0; b < 8; b++) {
 				const gain = 10 ** (0.4 * Math.tanh(gains[b]))
 				this.v[57 + b] += (gain - this.v[57 + b]) * step
 				if (Math.abs(this.v[57 + b] - gain) < 1e-5) this.v[57 + b] = gain

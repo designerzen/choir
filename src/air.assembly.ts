@@ -33,7 +33,7 @@ const LUNGS = NFE + 4 * G
 const OUT = LUNGS + 512
 const S = OUT + 128
 export const scalars: i32 = S
-export const size: i32 = S + 72 * 8
+export const size: i32 = S + 80 * 8
 
 const C: f64 = 35000
 const RHO: f64 = 0.00114
@@ -162,10 +162,12 @@ export function sing(p: usize, from: i32, to: i32): void {
 	const damping = 1.2 - 0.45 * mix
 	const stiffness = 3.2 + 0.8 * mix
 	const relaxation = get(p, 56)
-	const bass = get(p, 57), warmth = get(p, 58), middle = get(p, 59),
-		ring = get(p, 60), airGain = get(p, 61)
-	let low = get(p, 62), body = get(p, 63), core = get(p, 64), presence = get(p, 65)
-	const pole1 = get(p, 66), pole2 = get(p, 67), pole3 = get(p, 68), pole4 = get(p, 69)
+	const g0 = get(p, 57), g1 = get(p, 58), g2 = get(p, 59), g3 = get(p, 60),
+		g4 = get(p, 61), g5 = get(p, 62), g6 = get(p, 63), g7 = get(p, 64)
+	let f0 = get(p, 65), f1 = get(p, 66), f2 = get(p, 67), f3 = get(p, 68),
+		f4 = get(p, 69), f5 = get(p, 70), f6 = get(p, 71)
+	const p0 = get(p, 72), p1 = get(p, 73), p2 = get(p, 74), p3 = get(p, 75),
+		p4 = get(p, 76), p5 = get(p, 77), p6 = get(p, 78)
 
 	// Evaluate frequency at the midpoint of this short ramp. Integrating
 	// a linear ramp this way preserves phase across the full slice.
@@ -296,13 +298,16 @@ export function sing(p: usize, from: i32, to: i32): void {
 			store<f32>(p + NBO + noseLast, <f32>b)
 			sound += (a + b) * nostrilGain
 		}
-		// Complementary bands sum exactly to the unmodified signal at unity.
-		low += pole1 * (sound - low)
-		body += pole2 * (sound - body)
-		core += pole3 * (sound - core)
-		presence += pole4 * (sound - presence)
-		sound = bass * low + warmth * (body - low) + middle * (core - body)
-			+ ring * (presence - core) + airGain * (sound - presence)
+		// Complementary 8-band crossover sums exactly to the unmodified signal at unity.
+		f0 += p0 * (sound - f0)
+		f1 += p1 * (sound - f1)
+		f2 += p2 * (sound - f2)
+		f3 += p3 * (sound - f3)
+		f4 += p4 * (sound - f4)
+		f5 += p5 * (sound - f5)
+		f6 += p6 * (sound - f6)
+		sound = g0 * f0 + g1 * (f1 - f0) + g2 * (f2 - f1) + g3 * (f3 - f2)
+			+ g4 * (f4 - f3) + g5 * (f5 - f4) + g6 * (f6 - f5) + g7 * (sound - f6)
 		store<f32>(p + OUT + (i << 2), <f32>sound)
 	}
 
@@ -314,10 +319,13 @@ export function sing(p: usize, from: i32, to: i32): void {
 	set(p, 53, b)
 	set(p, 54, c)
 	set(p, 55, d)
-	set(p, 62, low)
-	set(p, 63, body)
-	set(p, 64, core)
-	set(p, 65, presence)
+	set(p, 65, f0)
+	set(p, 66, f1)
+	set(p, 67, f2)
+	set(p, 68, f3)
+	set(p, 69, f4)
+	set(p, 70, f5)
+	set(p, 71, f6)
 	set(p, 1, inc)
 	set(p, 3, amp)
 	set(p, 5, leak)
