@@ -142,6 +142,43 @@ nav a[aria-current="page"],
 	margin-bottom: 14px;
 }
 
+.song-label {
+	font-size: 12px;
+	font-weight: 700;
+	color: var(--muted);
+}
+
+.song-select {
+	padding: 7px 10px;
+	border-radius: 6px;
+	border: 1px solid var(--border);
+	background: var(--surface-2);
+	color: var(--text);
+	font-size: 12px;
+	font-weight: 600;
+	min-width: 240px;
+}
+
+.song-select:focus {
+	outline: none;
+	border-color: var(--accent-strong);
+}
+
+.song-check {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 12px;
+	color: var(--muted);
+	cursor: pointer;
+	user-select: none;
+	margin-right: 4px;
+}
+
+.song-check input {
+	accent-color: var(--accent);
+}
+
 .pill-group {
 	display: flex;
 	flex-wrap: wrap;
@@ -379,4 +416,121 @@ nav a[aria-current="page"],
 	color: var(--muted);
 	font-size: 12px;
 	margin: 8px 0 0;
+}
+
+.infographic-panel {
+	padding: 16px 18px;
+}
+
+.infographic-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	margin-bottom: 12px;
+}
+
+.infographic-lead {
+	margin: 0;
+	font-size: 13px;
+	color: var(--muted);
+}
+
+.infographic-link {
+	color: var(--accent-strong);
+	text-decoration: none;
+	font-size: 12px;
+	font-weight: 700;
+	white-space: nowrap;
+}
+
+.infographic-link:hover {
+	text-decoration: underline;
+}
+
+.infographic-wrap {
+	overflow-x: auto;
+	padding-bottom: 4px;
+}
+
+.sim-svg {
+	display: block;
+	width: 100%;
+	min-width: 820px;
+	height: auto;
+}
+
+.sim-svg .stage-step {
+	font-size: 10px;
+	font-weight: 800;
+	letter-spacing: 0.1em;
+	fill: var(--accent);
+}
+
+.sim-svg .stage-title {
+	font-size: 15px;
+	font-weight: 700;
+	fill: var(--text);
+}
+
+.sim-svg .stage-desc {
+	font-size: 11px;
+	fill: var(--muted);
+}
+
+.sim-svg .stage-pill {
+	fill: #0f1219;
+	stroke: var(--border);
+}
+
+.sim-svg .stage-val {
+	font-size: 11px;
+	font-weight: 700;
+	font-family: ui-monospace, monospace;
+	fill: var(--accent-strong);
+}
+
+.sim-svg .sim-stage {
+	transition: opacity 0.2s ease;
+}
+
+.sim-svg .sim-stage.bypassed {
+	opacity: 0.45;
+}
+
+.sim-svg.singing .flow-links line {
+	stroke: var(--accent-strong);
+	stroke-dasharray: 6 4;
+	animation: sim-flow 0.6s linear infinite;
+}
+
+@keyframes sim-flow {
+	from {
+		stroke-dashoffset: 20;
+	}
+	to {
+		stroke-dashoffset: 0;
+	}
+}
+
+.source-list {
+	margin: 0;
+	padding-left: 18px;
+	color: var(--muted);
+	font-size: 13px;
+}
+
+.source-list li + li {
+	margin-top: 8px;
+}
+
+.source-list a {
+	color: var(--accent-strong);
+	text-decoration: none;
+	font-weight: 600;
+}
+
+.source-list a:hover {
+	text-decoration: underline;
 }

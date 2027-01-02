@@ -14,6 +14,7 @@ import {
 	matchChoirVowel,
 	type ChoirKnob
 } from "../index.ts"
+import { CHOIR_SONGS, type ChoirSong } from "./songs.ts"
 
 let context: AudioContext | undefined
 let engine: ChoirEngine | undefined
@@ -54,6 +55,7 @@ function setActive(note: number, on: boolean): void {
 	if (on) activeNotes.add(note)
 	else activeNotes.delete(note)
 	keyEls.get(note)?.classList.toggle("active", on)
+	document.getElementById("sim-infographic")?.classList.toggle("singing", activeNotes.size > 0)
 }
 
 async function playNote(note: number, velocity = 96): Promise<void> {
@@ -182,6 +184,23 @@ function syncUI(): void {
 		el.input.value = String(s[key])
 		el.output.textContent = String(s[key])
 	}
+	updateInfographic(s, activeVowel)
+}
+
+function updateInfographic(s: typeof CHOIR_DEFAULTS, activeVowel?: string): void {
+	const setText = (id: string, text: string) => {
+		const el = document.getElementById(id)
+		if (el) el.textContent = text
+	}
+	setText("info-ensemble", `${s.ensemble} · ${s.singers}/note`)
+	setText("info-breath", `Support ${Math.round(s.support)}%`)
+	setText("info-vibrato", `Vibrato ${Math.round(s.vibratoDepth)}¢`)
+	setText("info-vowel", `${activeVowel ?? `${Math.round(s.vowel)}%`} · ${s.onset}`)
+	setText("info-engine", s.mode)
+	setText("info-room", `Hall ${Math.round(s.reverb)}%`)
+	document
+		.getElementById("stage-hybrid")
+		?.classList.toggle("bypassed", s.mode === "Physical")
 }
 syncUI()
 
@@ -283,32 +302,79 @@ window.addEventListener("keyup", (e) => {
 	if (note !== undefined) stopNote(note)
 })
 
-// Built-in choral phrases
-document.getElementById("cadence-btn")!.addEventListener("click", async () => {
-	const eng = await ensureEngine()
-	await eng.singCadence()
-})
+// Built-in recognisable songs for A/B auditioning
+const songSelect = document.getElementById("song-select") as HTMLSelectElement
+const playSongBtn = document.getElementById("play-song-btn") as HTMLButtonElement
+const applySongStyle = document.getElementById("apply-song-style") as HTMLInputElement
 
-document.getElementById("minor-btn")!.addEventListener("click", async () => {
-	const eng = await ensureEngine()
-	const start = eng.context.currentTime + 0.05
-	const beat = 1.5
-	const chords = [
-		[45, 57, 64, 72],
-		[41, 57, 65, 72],
-		[43, 55, 62, 71],
-		[48, 55, 64, 72],
-		[45, 57, 64, 72],
-		[50, 57, 65, 69],
-		[40, 56, 64, 71],
-		[45, 57, 64, 69]
-	]
-	for (const [bar, chord] of chords.entries()) {
-		for (const note of chord) {
-			eng.noteOn(note, 80, 14, start + bar * beat)
-			eng.noteOff(note, 14, start + (bar + 1) * beat - 0.005)
-		}
+for (const song of CHOIR_SONGS) {
+	const opt = document.createElement("option")
+	opt.value = song.id
+	opt.textContent = `${song.title} — ${song.composer}`
+	songSelect.append(opt)
+}
+
+let songTimers: number[] = []
+let songActiveNotes = new Set<number>()
+
+function stopSong(): void {
+	for (const id of songTimers) window.clearTimeout(id)
+	songTimers = []
+	for (const note of songActiveNotes) {
+		setActive(note, false)
+		engine?.noteOff(note, 14)
 	}
+	songActiveNotes.clear()
+	playSongBtn.textContent = "Play Song"
+}
+
+async function playSong(song: ChoirSong): Promise<void> {
+	stopSong()
+	const eng = await ensureEngine()
+	if (applySongStyle.checked) {
+		const style = CHOIR_STYLES[song.style] ?? {}
+		eng.configure({
+			...style,
+			...(song.ensemble ? { ensemble: song.ensemble } : {}),
+			...(song.vowel !== undefined ? { vowel: song.vowel } : {}),
+			...(song.phrase ? { phrase: song.phrase } : {})
+		})
+	}
+	playSongBtn.textContent = "Playing…"
+	const beatMs = (60 / song.bpm) * 1000
+	let offsetMs = 40
+
+	for (const step of song.steps) {
+		const durMs = step.beats * beatMs
+		const vel = step.velocity ?? 84
+		const startTimer = window.setTimeout(() => {
+			for (const note of step.notes) {
+				songActiveNotes.add(note)
+				setActive(note, true)
+				eng.noteOn(note, vel, 14)
+			}
+		}, offsetMs)
+		const endTimer = window.setTimeout(() => {
+			for (const note of step.notes) {
+				songActiveNotes.delete(note)
+				setActive(note, false)
+				eng.noteOff(note, 14)
+			}
+		}, offsetMs + Math.max(80, durMs - 25))
+		songTimers.push(startTimer, endTimer)
+		offsetMs += durMs
+	}
+
+	const doneTimer = window.setTimeout(() => {
+		songTimers = []
+		playSongBtn.textContent = "Play Song"
+	}, offsetMs + 60)
+	songTimers.push(doneTimer)
+}
+
+playSongBtn.addEventListener("click", () => {
+	const song = CHOIR_SONGS.find((s) => s.id === songSelect.value) ?? CHOIR_SONGS[0]
+	void playSong(song)
 })
 
 const holdBtn = document.getElementById("hold-chord-btn")!
@@ -331,6 +397,7 @@ holdBtn.addEventListener("click", async () => {
 })
 
 document.getElementById("panic-btn")!.addEventListener("click", () => {
+	stopSong()
 	chordHeld = false
 	holdBtn.classList.remove("active")
 	for (const n of [...activeNotes]) setActive(n, false)
