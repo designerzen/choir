@@ -1300,13 +1300,16 @@ export default function registerChoirProcessor(config) {
 				}
 				const fade = singer.fade
 				singer.fade = singer.kill ? Math.max(0, fade - n / (0.008 * rate)) : 1
+				const nextMute = s.muted && (s.muted[singer.who.type] & singer.who.bit) ? 0 : 1
+				const prevMute = singer.muteGain ?? nextMute
+				singer.muteGain = nextMute
 				const { balance, loudness = balance } = singer
 				singer.loudness = balance
 				for (let side = 0; side < 2; side++) {
 					const { line, level, echoes } = singer.stage[side]
 					const gain = level * c.volume * LEVEL
-					const start = gain * fade * loudness
-					const slope = (gain * singer.fade * balance - start) / n
+					const start = gain * fade * loudness * prevMute
+					const slope = (gain * singer.fade * balance * nextMute - start) / n
 					air.place(singer.at, side, this.at + line, start, slope, n)
 					if (s.reverb > 0) {
 						for (const echo of echoes) {

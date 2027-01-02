@@ -320,6 +320,8 @@ export interface ChoirSettings {
 	reverb: number
 	hall: number
 	volume: number
+	/** Per-section (S, A, T, B) bitmasks of muted individual singers (bit i = singer i). */
+	muted?: [number, number, number, number]
 }
 
 export const CHOIR_DEFAULTS: ChoirSettings = {
@@ -379,6 +381,8 @@ export interface ChoirProcessorSettings {
 	hall: number
 	reverb: number
 	volume: number
+	/** Per-section (S, A, T, B) bitmasks of muted individual singers. */
+	muted?: [number, number, number, number]
 }
 
 function clamp(value: unknown, fallback: number, min: number, max: number): number {
@@ -411,6 +415,18 @@ export function sanitiseChoirSettings(
 		next[key] = clamp(patch[key], current[key], min, max)
 	}
 	next.singers = Math.round(next.singers)
+	if (
+		Array.isArray(patch.muted) &&
+		patch.muted.length === 4 &&
+		patch.muted.every((m) => typeof m === "number" && Number.isFinite(m))
+	) {
+		next.muted = [
+			patch.muted[0] >>> 0,
+			patch.muted[1] >>> 0,
+			patch.muted[2] >>> 0,
+			patch.muted[3] >>> 0
+		]
+	}
 	return next
 }
 
@@ -436,7 +452,8 @@ export function toProcessorSettings(s: ChoirSettings): ChoirProcessorSettings {
 		tune: s.tune / 100,
 		hall: s.hall,
 		reverb: s.reverb / 100,
-		volume: s.volume / 42
+		volume: s.volume / 42,
+		muted: s.muted
 	}
 }
 

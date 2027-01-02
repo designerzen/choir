@@ -55,7 +55,9 @@ function setActive(note: number, on: boolean): void {
 	if (on) activeNotes.add(note)
 	else activeNotes.delete(note)
 	keyEls.get(note)?.classList.toggle("active", on)
-	document.getElementById("sim-infographic")?.classList.toggle("singing", activeNotes.size > 0)
+	const singing = activeNotes.size > 0
+	document.getElementById("sim-infographic")?.classList.toggle("singing", singing)
+	document.getElementById("choir-stage")?.classList.toggle("singing", singing)
 }
 
 async function playNote(note: number, velocity = 96): Promise<void> {
@@ -138,6 +140,133 @@ for (const name of CHOIR_ONSETS) {
 	onsetButtons.set(name, btn)
 }
 
+// Choir stage — 48 clickable singer heads (12 per SATB section, stage arc order)
+const STAGE_SECTIONS = [
+	{ type: 0, name: "Sopranos", cls: "sec-soprano" },
+	{ type: 2, name: "Tenors", cls: "sec-tenor" },
+	{ type: 3, name: "Basses", cls: "sec-bass" },
+	{ type: 1, name: "Altos", cls: "sec-alto" }
+] as const
+const SEATS_PER_SECTION = 12
+const ALL_SECTION_MASK = (1 << SEATS_PER_SECTION) - 1
+const headEls = new Map<string, HTMLButtonElement>()
+const sectionCountEls = new Map<number, HTMLElement>()
+
+const HEAD_SVG = `<svg viewBox="0 0 36 38" aria-hidden="true">
+	<circle cx="18" cy="13" r="8" class="head-circle"/>
+	<path d="M5 35 C5 25 11 22 18 22 C25 22 31 25 31 35 Z" class="head-shoulders"/>
+	<ellipse cx="18" cy="16" rx="2.4" ry="2.2" class="head-mouth"/>
+	<line x1="7" y1="7" x2="29" y2="31" class="head-slash"/>
+</svg>`
+
+const getMutedMasks = (): [number, number, number, number] => {
+	const m = currentOptions().muted
+	return m ? [m[0], m[1], m[2], m[3]] : [0, 0, 0, 0]
+}
+
+const choirStage = document.getElementById("choir-stage")!
+for (const sec of STAGE_SECTIONS) {
+	const col = document.createElement("div")
+	col.className = `stage-section ${sec.cls}`
+
+	const head = document.createElement("div")
+	head.className = "stage-section-head"
+	const titleWrap = document.createElement("div")
+	const title = document.createElement("strong")
+	title.textContent = sec.name
+	const count = document.createElement("span")
+	count.className = "stage-sec-count"
+	sectionCountEls.set(sec.type, count)
+	titleWrap.append(title, count)
+
+	const btns = document.createElement("div")
+	btns.className = "stage-sec-btns"
+	const soloBtn = document.createElement("button")
+	soloBtn.type = "button"
+	soloBtn.className = "mini-btn"
+	soloBtn.textContent = "Solo"
+	soloBtn.addEventListener("click", () => {
+		const next: [number, number, number, number] = [
+			ALL_SECTION_MASK,
+			ALL_SECTION_MASK,
+			ALL_SECTION_MASK,
+			ALL_SECTION_MASK
+		]
+		next[sec.type] = 0
+		void patchSettings({ muted: next })
+	})
+	const muteBtn = document.createElement("button")
+	muteBtn.type = "button"
+	muteBtn.className = "mini-btn"
+	muteBtn.textContent = "Mute"
+	muteBtn.addEventListener("click", () => {
+		const next = getMutedMasks()
+		next[sec.type] = (next[sec.type] & ALL_SECTION_MASK) === ALL_SECTION_MASK ? 0 : ALL_SECTION_MASK
+		void patchSettings({ muted: next })
+	})
+	btns.append(soloBtn, muteBtn)
+	head.append(titleWrap, btns)
+
+	const grid = document.createElement("div")
+	grid.className = "heads-grid"
+	for (let i = 0; i < SEATS_PER_SECTION; i++) {
+		const btn = document.createElement("button")
+		btn.type = "button"
+		btn.className = "singer-head" + (i % 4 === 0 ? " leader" : "")
+		btn.innerHTML = `${HEAD_SVG}<span class="head-num">${i + 1}</span>`
+		btn.setAttribute("aria-label", `${sec.name} singer ${i + 1}`)
+		btn.setAttribute("aria-pressed", "true")
+		btn.addEventListener("click", () => {
+			const next = getMutedMasks()
+			next[sec.type] ^= 1 << i
+			void patchSettings({ muted: next })
+		})
+		grid.append(btn)
+		headEls.set(`${sec.type}:${i}`, btn)
+	}
+
+	col.append(head, grid)
+	choirStage.append(col)
+}
+
+document.getElementById("stage-all-on")!.addEventListener("click", () => {
+	void patchSettings({ muted: [0, 0, 0, 0] })
+})
+document.getElementById("stage-quartet")!.addEventListener("click", () => {
+	const onlyFirst = ALL_SECTION_MASK & ~1
+	void patchSettings({ muted: [onlyFirst, onlyFirst, onlyFirst, onlyFirst] })
+})
+document.getElementById("stage-solo-one")!.addEventListener("click", () => {
+	void patchSettings({
+		muted: [ALL_SECTION_MASK & ~1, ALL_SECTION_MASK, ALL_SECTION_MASK, ALL_SECTION_MASK]
+	})
+})
+
+function syncStage(s: typeof CHOIR_DEFAULTS): void {
+	const masks = s.muted ?? [0, 0, 0, 0]
+	let totalOn = 0
+	for (const sec of STAGE_SECTIONS) {
+		let secOn = 0
+		for (let i = 0; i < SEATS_PER_SECTION; i++) {
+			const muted = Boolean(masks[sec.type] & (1 << i))
+			if (!muted) {
+				secOn++
+				totalOn++
+			}
+			const el = headEls.get(`${sec.type}:${i}`)
+			if (el) {
+				el.classList.toggle("muted", muted)
+				el.classList.toggle("standby", i >= s.singers)
+				el.setAttribute("aria-pressed", String(!muted))
+			}
+		}
+		const countEl = sectionCountEls.get(sec.type)
+		if (countEl) countEl.textContent = `${secOn}/${SEATS_PER_SECTION}`
+	}
+	const totalEl = document.getElementById("stage-count")
+	if (totalEl) totalEl.textContent = `${totalOn} / 48 unmuted`
+}
+
 // Sliders
 const controlsGrid = document.getElementById("controls-grid")!
 for (const key of CHOIR_KNOBS) {
@@ -185,6 +314,7 @@ function syncUI(): void {
 		el.output.textContent = String(s[key])
 	}
 	updateInfographic(s, activeVowel)
+	syncStage(s)
 }
 
 function updateInfographic(s: typeof CHOIR_DEFAULTS, activeVowel?: string): void {

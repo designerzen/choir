@@ -441,4 +441,24 @@ describe("solo models and conducting", () => {
 		expect(lastVowel).toBeGreaterThan(3.9)
 		expect([...onsets]).toEqual(["55L", "59L", "62M"])
 	})
+
+	it("mutes individual singers via per-section bitmasks", () => {
+		const notes = [
+			{ type: "on", time: 0, number: 60 },
+			{ type: "off", time: 0.4, number: 60 }
+		]
+		const full = sing(notes, 0.5, { singers: 4, reverb: 0, muted: [0, 0, 0, 0] })
+		const silent = sing(notes, 0.5, {
+			singers: 4,
+			reverb: 0,
+			muted: [0xffff, 0xffff, 0xffff, 0xffff]
+		})
+		const peak = (buf: Float32Array) => {
+			let max = 0
+			for (let i = 0; i < buf.length; i++) max = Math.max(max, Math.abs(buf[i]))
+			return max
+		}
+		expect(peak(full)).toBeGreaterThan(0.01)
+		expect(peak(silent)).toBeLessThan(1e-5)
+	})
 })

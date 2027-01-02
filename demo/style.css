@@ -534,3 +534,193 @@ nav a[aria-current="page"],
 .source-list a:hover {
 	text-decoration: underline;
 }
+
+.stage-panel {
+	padding: 16px 18px;
+}
+
+.stage-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	margin-bottom: 14px;
+}
+
+.stage-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+
+.stage-count {
+	font-size: 11px;
+	font-family: ui-monospace, monospace;
+	color: var(--accent-strong);
+	margin-right: 4px;
+}
+
+.choir-stage {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+	gap: 12px;
+}
+
+.stage-section {
+	background: var(--surface-2);
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	padding: 10px 12px;
+	--sec-color: var(--accent-strong);
+}
+
+.stage-section.sec-soprano {
+	--sec-color: #f0b865;
+}
+
+.stage-section.sec-tenor {
+	--sec-color: #6ab7ff;
+}
+
+.stage-section.sec-bass {
+	--sec-color: #5cd69a;
+}
+
+.stage-section.sec-alto {
+	--sec-color: #f28482;
+}
+
+.stage-section-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	margin-bottom: 10px;
+}
+
+.stage-section-head strong {
+	font-size: 13px;
+	color: var(--sec-color);
+	margin-right: 6px;
+}
+
+.stage-sec-count {
+	font-size: 11px;
+	font-family: ui-monospace, monospace;
+	color: var(--muted);
+}
+
+.stage-sec-btns {
+	display: flex;
+	gap: 4px;
+}
+
+.mini-btn {
+	padding: 3px 7px;
+	border-radius: 5px;
+	border: 1px solid var(--border);
+	background: var(--surface);
+	color: var(--muted);
+	font-size: 10px;
+	font-weight: 700;
+	cursor: pointer;
+}
+
+.mini-btn:hover {
+	border-color: var(--sec-color);
+	color: var(--text);
+}
+
+.heads-grid {
+	display: grid;
+	grid-template-columns: repeat(4, 1fr);
+	gap: 8px;
+}
+
+.singer-head {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	padding: 6px 4px 4px;
+	border-radius: 8px;
+	border: 1px solid var(--border);
+	background: #141720;
+	color: var(--sec-color);
+	cursor: pointer;
+	transition: transform 0.12s ease, border-color 0.12s ease, opacity 0.15s ease;
+}
+
+.singer-head:hover {
+	border-color: var(--sec-color);
+	transform: translateY(-1px);
+}
+
+.singer-head svg {
+	width: 30px;
+	height: 32px;
+	display: block;
+}
+
+.singer-head .head-circle,
+.singer-head .head-shoulders {
+	fill: currentColor;
+	opacity: 0.88;
+}
+
+.singer-head .head-mouth {
+	fill: #141720;
+	opacity: 0;
+	transition: opacity 0.15s ease;
+}
+
+.singer-head .head-slash {
+	stroke: var(--fail);
+	stroke-width: 2.8;
+	stroke-linecap: round;
+	opacity: 0;
+}
+
+.singer-head .head-num {
+	font-size: 9px;
+	font-family: ui-monospace, monospace;
+	color: var(--muted);
+	margin-top: 2px;
+}
+
+.singer-head.leader::after {
+	content: "";
+	position: absolute;
+	top: 4px;
+	right: 4px;
+	width: 5px;
+	height: 5px;
+	border-radius: 50%;
+	background: var(--sec-color);
+}
+
+.singer-head.standby {
+	opacity: 0.52;
+}
+
+.singer-head.muted {
+	opacity: 0.34;
+	color: #5c6375;
+	border-style: dashed;
+}
+
+.singer-head.muted .head-slash {
+	opacity: 0.9;
+}
+
+.choir-stage.singing .singer-head:not(.muted):not(.standby) {
+	border-color: var(--sec-color);
+	box-shadow: 0 0 10px -2px var(--sec-color);
+}
+
+.choir-stage.singing .singer-head:not(.muted):not(.standby) .head-mouth {
+	opacity: 1;
+}
